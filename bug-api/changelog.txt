@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.0.1
+Date: 2026-12-16
+  Changes:
+    - Listed Space Age as an optional dependency. Base Factorio remains the only requirement.
+---------------------------------------------------------------------------------------------------
 Version: 1.0.0
 Date: 2026-12-16
   Features:

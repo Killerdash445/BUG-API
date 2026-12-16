@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Release candidate <strong>1.0.0</strong></a>
+  <a href="bug-api/info.json">Release candidate <strong>1.0.1</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -29,9 +29,9 @@
   <a href="#limits-and-errors">Limits and errors</a>
 </p>
 
-Bug API is a standalone Lua library. It requires base Factorio only. Bug Manager and
-Space Age are optional for developers building on top of it. Installing the library
-alone leaves gameplay unchanged.
+Bug API is a standalone Lua library. Base Factorio is its only requirement.
+Space Age is an optional dependency. Bug Manager can be installed separately.
+Installing the library alone leaves gameplay unchanged.
 
 > [!IMPORTANT]
 > Reservations leave existing orders alone. Movement, attacks, evolution and
@@ -84,10 +84,10 @@ Recheck active work with `list_operations(script.mod_name)`. A missing integrati
 team, surface or unit can end an operation. Keep your own records if you need
 more than the last 64 results across all mods.
 
-**Release checks** · Tested on Factorio 2.1.25 with base alone and on a dedicated
-server with a 75-mod setup. Upgrade tests covered saves from 0.1.0 through 0.7.0.
-A mixed swarm resumed its order after a server restart. For a new integration,
-test your own unit types and collision rules on a copy of the save.
+**Release checks** · Bug API 1.0.1 passed dedicated server tests on Factorio 2.1.25
+with base alone and with Space Age in a modpack. During the upgrade from 1.0.0,
+a mixed swarm kept its order, resumed after a restart and returned home.
+Test your own unit types and collision rules on a copy of the save.
 
 **Integrating** · Keep the operation ID returned by a successful reservation.
 Use `preview_orders` before dispatch and `get_operation` to check the outcome.

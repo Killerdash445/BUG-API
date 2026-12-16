@@ -1,12 +1,13 @@
 {
   "name": "bug-api",
   "title": "Bug API",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Killerdash117",
   "homepage": "https://github.com/Killerdash445/BUG-API",
   "factorio_version": "2.1",
   "dependencies": [
-    "base >= 2.1.25"
+    "base >= 2.1.25",
+    "? space-age"
   ],
   "description": "Lua library for Factorio mods. Find and reserve swarms, coordinate temporary orders and manage permissions, evolution and expansion by team. No gameplay changes on its own."
 }
