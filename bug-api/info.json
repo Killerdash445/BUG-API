@@ -1,0 +1,11 @@
+{
+  "name": "bug-api",
+  "title": "Bug API",
+  "version": "0.1.0",
+  "author": "Killerdash117",
+  "factorio_version": "2.1",
+  "dependencies": [
+    "base >= 2.1.25"
+  ],
+  "description": "A standalone developer library for finding, counting and tracking Factorio units by team and surface. Other mods choose when to use it."
+}

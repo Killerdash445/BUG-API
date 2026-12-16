@@ -1,0 +1,6 @@
+---------------------------------------------------------------------------------------------------
+Version: 0.1.0
+Date: 2026-12-16
+  Features:
+    - Added scoped unit searches, population counts and saved lookups for other mods.
+    - Added activity checks, explicit modded unit filters and API capability discovery.
