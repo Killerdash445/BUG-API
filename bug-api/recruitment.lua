@@ -11,6 +11,9 @@ local limits = {
   max_waypoints = 8,
   max_retries = 3,
   max_starts_per_tick = 4,
+  max_replacements = 100,
+  replacement_interval = 60,
+  replacement_batch = 8,
 }
 recruitment.limits = limits
 
@@ -22,7 +25,7 @@ function recruitment.owner(name)
     and script.active_mods[name] ~= nil
 end
 
-local function exact_ids(ids)
+function recruitment.exact_ids(ids)
   if not query.plain(ids) then
     return
   end
@@ -75,7 +78,7 @@ function recruitment.validate(request)
 
   local spec = {owner = request.owner, force = filter.force, surface = surface, filter = filter}
   if exact then
-    spec.ids = exact_ids(request.ids)
+    spec.ids = recruitment.exact_ids(request.ids)
     if not spec.ids then
       return nil, "invalid_ids"
     end
@@ -167,6 +170,13 @@ local function by_id(spec)
   return #selected == #spec.ids and selected or {}, #selected, false
 end
 
+function recruitment.nearest(a, b)
+  if a.distance == b.distance then
+    return a.id < b.id
+  end
+  return a.distance < b.distance
+end
+
 function recruitment.available(spec)
   if spec.ids then
     return by_id(spec)
@@ -187,12 +197,7 @@ function recruitment.available(spec)
   local count = math.min(#candidates - spec.leave, spec.max_units)
   local selected = {}
   if count >= spec.min_units then
-    table.sort(candidates, function(a, b)
-      if a.distance == b.distance then
-        return a.id < b.id
-      end
-      return a.distance < b.distance
-    end)
+    table.sort(candidates, recruitment.nearest)
     for i = 1, count do
       selected[i] = candidates[i]
     end

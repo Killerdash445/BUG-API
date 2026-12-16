@@ -90,6 +90,14 @@ local function measure(job, target, radius)
   return arrived, {x = x / #job.members, y = y / #job.members}
 end
 
+function movement.roster_changed(job)
+  local route = job.route
+  if route and #job.members > 0 then
+    route.prototype = routes.representative(job.members)
+    route.arrived, route.last_position = measure(job, route.target, route.radius)
+  end
+end
+
 local function send(job, index, target, retry)
   local r = job.route
   r.gathering = false

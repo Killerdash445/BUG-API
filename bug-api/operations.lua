@@ -2,6 +2,8 @@ local registry = require("registry")
 local query = require("query")
 local recruitment = require("recruitment")
 local movement = require("movement")
+local swarms = require("swarms")
+local resilience = require("resilience")
 local limits = recruitment.limits
 local api = {}
 local operations = {api = api, limits = limits}
@@ -13,6 +15,7 @@ local function snapshot(job)
     id = job.id, owner = spec.owner, state = job.state, priority = spec.priority,
     force = spec.force_name, surface = spec.surface_name, created = job.created,
     expires = job.expires, unit_ids = job.unit_ids, count = #job.unit_ids,
+    merged_into = job.merged_into, resilience = resilience.summary(job.policy),
     truncated = job.truncated, movement = movement.summary(job.route),
   }
 end
@@ -55,6 +58,9 @@ local function check(job)
     return finish(job, "expired", "timeout")
   end
   local reason = recruitment.scope_error(job.spec)
+  if not reason and job.policy then
+    reason = resilience.reconcile(job)
+  end
   if not reason then
     if job.route then
       reason = movement.error(job)
@@ -99,9 +105,21 @@ local function attempt(job)
   end
 end
 
+local function reinforce(first)
+  if storage.swarm.active[first.id] and first.policy and first.policy.due
+    and first.policy.due <= game.tick and not check(first) then
+    first.launching = true
+    local reason = resilience.refill(first)
+    first.launching = nil
+    if reason then
+      finish(first, "failed", reason)
+    end
+  end
+end
+
 local function tick(event)
   local phase = event.tick % limits.interval
-  local waiting
+  local waiting, first, due
   for _, job in pairs(storage.swarm.active) do
     if event.tick >= job.expires or (job.route and event.tick >= job.route.deadline) then
       finish(job, "expired", "timeout")
@@ -116,6 +134,11 @@ local function tick(event)
         end
       end
     end
+    local time = job.policy and job.policy.due
+    if time and time <= event.tick and storage.swarm.active[job.id]
+      and (not first or time < due or (time == due and job.id < first.id)) then
+      first, due = job, time
+    end
   end
   if waiting then
     -- A group creation callback may have cancelled another queued request.
@@ -126,6 +149,9 @@ local function tick(event)
         attempt(job)
       end
     end
+  end
+  if first then
+    reinforce(first)
   end
 end
 
@@ -271,6 +297,66 @@ local function active(owner, id)
   return job, result
 end
 
+local function roster(owner, id, edit)
+  local job, err = active(owner, id)
+  if not job then
+    return nil, err
+  end
+  if job.state ~= "reserved" and (edit or not job.route) then
+    return nil, failure("not_reserved")
+  end
+  if edit and job.policy then
+    return nil, failure("policy_active")
+  end
+  return job
+end
+
+function api.get_swarm(owner, id)
+  local job, err = roster(owner, id)
+  if not job then
+    return err
+  end
+  return {ok = true, operation = snapshot(job), swarm = swarms.inspect(job)}
+end
+
+function api.configure_swarm(owner, id, options)
+  local job, err = roster(owner, id)
+  if not job then
+    return err
+  end
+  local reason = resilience.configure(job, options)
+  return reason and failure(reason) or response(job)
+end
+
+function api.split_swarm(owner, id, selection)
+  local job, err = roster(owner, id, true)
+  if not job then
+    return err
+  end
+  local child, reason = swarms.split(job, selection)
+  if not child then
+    return failure(reason)
+  end
+  return {ok = true, operation = snapshot(job), child = snapshot(child)}
+end
+
+function api.merge_swarms(owner, id, donor_id, max_distance)
+  local job, err = roster(owner, id, true)
+  if not job then
+    return err
+  end
+  local donor, problem = roster(owner, donor_id, true)
+  if not donor then
+    return problem
+  end
+  local reason = swarms.merge(job, donor, max_distance)
+  if reason then
+    return failure(reason)
+  end
+  finish(donor, "merged")
+  return response(job)
+end
+
 function api.cancel_operation(owner, id)
   local job, err = active(owner, id)
   return job and finish(job, "cancelled") or err
@@ -294,6 +380,9 @@ function api.suspend_operation(owner, id)
   end
   if job.route then
     return failure("movement_active")
+  end
+  if job.policy then
+    return failure("policy_active")
   end
   unlock(job)
   job.state = "suspended"

@@ -41,7 +41,7 @@ local function stops(surface, options)
   return points
 end
 
-local function representative(members)
+function routes.representative(members)
   local largest, size
   for _, unit in ipairs(members) do
     local box = unit.prototype.collision_box
@@ -89,7 +89,7 @@ function routes.plan(job, options)
     return nil, err
   end
   route.origin = job.members[1].position
-  route.prototype = representative(job.members)
+  route.prototype = routes.representative(job.members)
   route.points = points
   if options.return_home then
     route.home_index = #points + 1

@@ -1,11 +1,11 @@
 {
   "name": "bug-api",
   "title": "Bug API",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "Killerdash117",
   "factorio_version": "2.1",
   "dependencies": [
     "base >= 2.1.25"
   ],
-  "description": "A standalone Lua library for finding units, reserving swarms and moving them through waypoints. Includes destination checks, limited retries and saved operation status."
+  "description": "A standalone Lua library for finding, reserving and moving swarms. Split or merge groups, track losses and recruit nearby replacements within explicit limits."
 }

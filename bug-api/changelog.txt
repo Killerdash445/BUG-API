@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.4.0
+Date: 2026-12-16
+  Features:
+    - Inspect a swarm's centre, spread, outermost member and unit counts by prototype.
+    - Split a reservation by unit IDs or nearby clusters. Merge compatible reservations.
+    - Opt in to continuing after losses and recruiting nearby replacements of the same type.
+  Changes:
+    - Limit reinforcement searches to one per tick across all integrations.
+    - Keep existing reservations and trips strict unless the requesting mod opts in.
+---------------------------------------------------------------------------------------------------
 Version: 0.3.0
 Date: 2026-12-16
   Features:

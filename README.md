@@ -4,11 +4,11 @@
 
 <p align="center">
   <strong>Find, reserve and move swarms from your Factorio mod.</strong><br>
-  Pick individual bugs or queue a group, send it through waypoints and check who arrived.
+  Split and combine groups, send them through waypoints and replace lost members.
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Development build <strong>0.3.0</strong></a>
+  <a href="bug-api/info.json">Development build <strong>0.4.0</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -18,6 +18,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#unit-queries">Unit queries</a> ·
   <a href="#reserve-a-swarm">Reservations</a> ·
+  <a href="#manage-a-swarm">Swarm management</a> ·
   <a href="#move-a-swarm">Movement</a> ·
   <a href="#operation-lifecycle">Operation lifecycle</a> ·
   <a href="#limits-and-errors">Limits and errors</a>
@@ -33,8 +34,8 @@ alone leaves gameplay unchanged.
 
 ## Quick start
 
-Add `"bug-api >= 0.3.0"` to your mod's dependencies. For optional use, declare
-`"? bug-api >= 0.3.0"` and check the interface before calling it. Run these examples
+Add `"bug-api >= 0.4.0"` to your mod's dependencies. For optional use, declare
+`"? bug-api >= 0.4.0"` and check the interface before calling it. Run these examples
 in a runtime event after initialisation. Avoid the data stage and `on_load`.
 
 ```lua
@@ -151,6 +152,61 @@ Grouped, distracted, inactive or already reserved units are excluded. Factorio m
 give a previously idle unit a wander command within a few ticks. With the default
 settings, that ends its reservation. Check the current operation before relying on it.
 
+## Manage a swarm
+
+Use these calls with the operation ID from a reservation. Inspect or configure a
+reserved or moving group. Split and merge before dispatch.
+
+| Call | Result |
+| --- | --- |
+| `get_swarm(owner, id)` | Returns `operation` and a live `swarm` with mean position `center`, outermost distance `radius`, `farthest_id` and `counts` by prototype. |
+| `split_swarm(owner, id, selection)` | Returns the remaining `operation` and a new `child`. Select specific member IDs or a number of bugs to separate. |
+| `merge_swarms(owner, id, donor_id, max_distance)` | Transfers the donor's members into `operation`. Optionally limit centre distance to 0–256 tiles. |
+| `configure_swarm(owner, id, options)` | Sets a survival threshold and optional replacement budget for the current roster. Pass `false` to restore strict handling. |
+
+**Example** — Keep a group of six moving while at least two survive. Recruit up to
+four replacements over the trip, keeping two eligible locals free at each search.
+
+```lua
+local function protect_swarm(id)
+  return remote.call("bug-api", "configure_swarm", script.mod_name, id, {
+    min_survivors = 2,
+    replacements = 4,
+    radius = 24,
+    leave = 2,
+  })
+end
+```
+
+**Splitting and merging.** For a numeric split, the outermost bug and its closest
+neighbours form the child. Ties use the lower unit ID. Both groups must keep at
+least one bug. The child inherits the original deadline. Merging requires the same
+owner, team, surface and wander setting. The combined group keeps the earlier
+deadline and higher `leave` value. The donor ends as `merged` with `merged_into` set
+to the receiving ID. Edited groups resume with their exact IDs. These calls issue
+no orders and release no members into the recruitment pool.
+
+**Surviving losses.** By default a removed member ends the operation. Set
+`min_survivors` from 1 to the current size to continue after removals. Dropping below
+it ends the operation immediately on detection, even with replacements available.
+Transfers, lost control and conflicting orders still end the operation.
+
+- Omit `replacements` or use zero to continue with survivors alone. A budget of
+  1–100 requires a search `radius` of 0.01–256 tiles around the survivors' centre.
+  This explicitly allows new members even for an original exact-ID reservation.
+- Only eligible members of the missing prototype, force and surface qualify. The
+  original wander rule applies. `leave` defaults to the reservation's floor and
+  can only increase, up to 255. Recruits join the current route if moving.
+- One search runs per tick across all mods, oldest due first then lowest operation
+  ID. Each swarm waits at least 60 ticks between searches. One search considers up
+  to 256 matches of one missing type and recruits at most eight. Missing types
+  rotate. No units are spawned and the original group size is never exceeded.
+- Check `operation.resilience` for `target`, `losses`, `added`, `remaining`, `searches`,
+  `truncated` and the earliest pending `next_search` tick. Reads never recruit.
+  Turn the policy off before splitting, merging, suspending or reconfiguring.
+  Disabling clears the counters. After losses the current roster becomes the exact
+  selection for resume. A new policy starts with a new budget.
+
 ## Move a swarm
 
 Start with an operation in the `reserved` state. Pass a point on its current surface.
@@ -221,7 +277,7 @@ control. Identical replacement commands cannot always be distinguished. Use
 A successful single-operation call returns `result.operation`. Read its `id`, `state`,
 `unit_ids`, `count`, `created` and `expires`. Both `reserved` and `moving` hold bugs. The other active
 states are `queued` and `suspended`. Finished records have a `finished` tick, final state
-(`completed`, `cancelled`, `expired` or `failed`) and, where applicable, a `reason`.
+(`completed`, `cancelled`, `expired`, `merged` or `failed`) and, where applicable, a `reason`.
 Historical IDs refer to the former selection.
 
 ## Limits and errors
@@ -229,9 +285,16 @@ Historical IDs refer to the former selection.
 - The save holds up to 64 active operations and the last 64 finished records across
   all integrations. Up to four queue attempts run every ten ticks. The oldest attempt
   goes first, then priority, then operation ID. Immediate requests bypass the queue.
-- A lost, reassigned or newly busy member releases the whole reservation. Background
+- By default, losing a member or its availability ends the reservation. Background
   checks are staggered over ten ticks. A missing integration, force, surface or
-  prototype can also end a request. Upgrades retain 0.1.0 unit IDs and 0.2.0 reservations.
+  prototype can also end a request. Upgrades retain 0.1.0 unit IDs, 0.2.0 reservations
+  and 0.3.0 routes.
+- For `invalid_split`, use a non-empty subset of unique member IDs or a smaller
+  positive integer. For `incompatible_swarms`, check both IDs and scopes. For
+  `too_far`, check centre distance. A combined group above 100 returns `invalid_size`.
+- Check policy settings for `invalid_min_survivors`, `invalid_replacements`,
+  `invalid_radius` or `invalid_leave`. Disable an existing policy for `policy_active`.
+  The terminal reason `below_minimum` means too few members survived.
 - Four movement starts or route changes can run per tick across all mods. For
   `movement_limit` or `operation_busy`, try again on a later tick. Automatic route
   changes wait for budget. Check for `not_moving`, `movement_active` or `already_returning`.
