@@ -8,6 +8,9 @@ local limits = {
   history = 64,
   interval = 10,
   queue_budget = 4,
+  max_waypoints = 8,
+  max_retries = 3,
+  max_starts_per_tick = 4,
 }
 recruitment.limits = limits
 

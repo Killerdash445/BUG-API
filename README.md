@@ -3,12 +3,12 @@
 </h1>
 
 <p align="center">
-  <strong>Find bugs and coordinate swarm reservations across Factorio mods.</strong><br>
-  Search by team and surface, select individual units or queue a request for the next available swarm.
+  <strong>Find, reserve and move swarms from your Factorio mod.</strong><br>
+  Pick individual bugs or queue a group, send it through waypoints and check who arrived.
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Development build <strong>0.2.0</strong></a>
+  <a href="bug-api/info.json">Development build <strong>0.3.0</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -18,6 +18,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#unit-queries">Unit queries</a> ·
   <a href="#reserve-a-swarm">Reservations</a> ·
+  <a href="#move-a-swarm">Movement</a> ·
   <a href="#operation-lifecycle">Operation lifecycle</a> ·
   <a href="#limits-and-errors">Limits and errors</a>
 </p>
@@ -27,13 +28,13 @@ Space Age are optional for developers building on top of it. Installing the libr
 alone leaves gameplay unchanged.
 
 > [!IMPORTANT]
-> A reservation tells cooperating mods which bugs are already claimed. The bugs
-> remain under Factorio's control. This build issues no movement or combat orders.
+> A reservation tells cooperating mods which bugs are already claimed. Only an
+> explicit `move_swarm` call gives them a movement order. Other units keep their orders.
 
 ## Quick start
 
-Add `"bug-api >= 0.2.0"` to your mod's dependencies. For optional use, declare
-`"? bug-api >= 0.2.0"` and check the interface before calling it. Run these examples
+Add `"bug-api >= 0.3.0"` to your mod's dependencies. For optional use, declare
+`"? bug-api >= 0.3.0"` and check the interface before calling it. Run these examples
 in a runtime event after initialisation. Avoid the data stage and `on_load`.
 
 ```lua
@@ -150,6 +151,58 @@ Grouped, distracted, inactive or already reserved units are excluded. Factorio m
 give a previously idle unit a wander command within a few ticks. With the default
 settings, that ends its reservation. Check the current operation before relying on it.
 
+## Move a swarm
+
+Start with an operation in the `reserved` state. Pass a point on its current surface.
+Both single units and groups use the same calls.
+
+```lua
+local function move_reserved(id, destination)
+  local options = {destination = destination, radius = 5, retries = 1, timeout = 1200}
+  local owner = script.mod_name
+  local preview = remote.call("bug-api", "preview_move", owner, id, options)
+  if not preview.ok then
+    return preview
+  end
+  return remote.call("bug-api", "move_swarm", owner, id, options)
+end
+```
+
+| Call | Result |
+| --- | --- |
+| `preview_move(owner, id, options)` | Validates the route and checks first-stop clearance. Returns `movement` without starting a group. |
+| `move_swarm(owner, id, options)` | Rechecks the reservation, starts the group and returns the moving operation. |
+| `return_swarm(owner, id)` | Replaces the remaining route with a direct trip to the first member's starting position. The deadline stays the same. |
+
+**Route options** use tiles and game ticks. All requested stops must be in generated chunks.
+
+| Field | Default | How to use it |
+| --- | --- | --- |
+| `destination` | Required | A point such as `{x = 64, y = 32}`. |
+| `waypoints` | None | Up to eight intermediate points visited in order. |
+| `radius` | 5 | Arrival radius in tiles (2–64). Every member has to enter it. |
+| `fallback_radius` | 0 | Set 1–24 to allow a substitute point near a blocked or stalled goal. Zero keeps the original goal. |
+| `return_home` | false | Append a final trip back to the starting point. |
+| `timeout` | Remaining reservation | Limit the trip to 1–216,000 ticks. The reservation deadline still applies. |
+| `stall_ticks` | 300 | Wait 60–3,600 ticks without progress before retrying. With fallback enabled, an early engine stop far away can trigger recovery after 30 ticks. |
+| `retries` | 1 | Allow 0–3 extra movement attempts across the entire trip. |
+
+Factorio handles navigation. Bug API checks the actual members every ten ticks.
+If the group stops just short, Bug API regroups at the target. Short trips can
+go straight to regrouping. A preview checks local clearance using the largest
+member's collision box. Obstacles along a route and different collision masks
+can still prevent arrival.
+
+**Read the result.** Poll `get_operation` and inspect `operation.movement` for
+`waypoint`, `legs`, `arrived`, `retries` and `deadline`. Compare `requested` with
+`target` to see whether the destination changed. A fallback may shift the
+target by up to `fallback_radius` tiles. Arrival is measured from that target.
+
+**Release.** Completion, cancellation or timeout disbands the API group and leaves
+survivors alive. A changed group command or extra member causes Bug API to yield
+control. Identical replacement commands cannot always be distinguished. Use
+`cancel_operation` to stop a trip. Suspension applies only before movement starts.
+
 ## Operation lifecycle
 
 | Call | What it does |
@@ -166,7 +219,7 @@ settings, that ends its reservation. Check the current operation before relying 
 | `get_status()` | Returns tick, counts by state, reserved and tracked unit totals and history size. |
 
 A successful single-operation call returns `result.operation`. Read its `id`, `state`,
-`unit_ids`, `count`, `created` and `expires`. Only `reserved` holds bugs. The other active
+`unit_ids`, `count`, `created` and `expires`. Both `reserved` and `moving` hold bugs. The other active
 states are `queued` and `suspended`. Finished records have a `finished` tick, final state
 (`completed`, `cancelled`, `expired` or `failed`) and, where applicable, a `reason`.
 Historical IDs refer to the former selection.
@@ -178,7 +231,15 @@ Historical IDs refer to the former selection.
   goes first, then priority, then operation ID. Immediate requests bypass the queue.
 - A lost, reassigned or newly busy member releases the whole reservation. Background
   checks are staggered over ten ticks. A missing integration, force, surface or
-  prototype can also end a request. Upgrading from 0.1.0 preserves registered IDs.
+  prototype can also end a request. Upgrades retain 0.1.0 unit IDs and 0.2.0 reservations.
+- Four movement starts or route changes can run per tick across all mods. For
+  `movement_limit` or `operation_busy`, try again on a later tick. Automatic route
+  changes wait for budget. Check for `not_moving`, `movement_active` or `already_returning`.
+- Check route input for `invalid_route`, `invalid_destination`, `invalid_waypoints`,
+  `invalid_return_home`, `invalid_fallback_radius`, `invalid_retries`, `invalid_timeout`
+  or `invalid_stall_ticks`. A rejected preview leaves a valid reservation intact.
+- Movement failures include `ungenerated_destination`, `blocked_destination`, `stalled`,
+  `group_unavailable`, `group_lost`, `control_changed` and `member_detached`.
 - Additional request errors include `invalid_owner`, `invalid_ids`, `conflicting_options`,
   `invalid_size`, `invalid_leave`, `invalid_priority`, `invalid_ttl` and `invalid_allow_wander`.
 - For `insufficient_units`, reduce the minimum or queue a request. For `operation_limit`,

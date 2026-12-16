@@ -18,6 +18,12 @@ local function plain(value)
   return type(value) == "table" and not value.object_name
 end
 
+function helpers.position(p)
+  if plain(p) and number_in(p.x, -1000000, 1000000) and number_in(p.y, -1000000, 1000000) then
+    return {x = p.x, y = p.y}
+  end
+end
+
 local function unit_names(names)
   if names ~= nil and not plain(names) then
     return
@@ -72,15 +78,14 @@ local function validate(query, search)
   end
   local filter = {type = "unit", force = force, name = names}
   if search or query.position ~= nil or query.radius ~= nil then
-    local p = query.position
-    if not plain(p) or not number_in(p.x, -1000000, 1000000)
-      or not number_in(p.y, -1000000, 1000000) then
+    local p = helpers.position(query.position)
+    if not p then
       return nil, "invalid_position"
     end
     if not number_in(query.radius, 0.01, max_radius) then
       return nil, "invalid_radius"
     end
-    filter.position = {x = p.x, y = p.y}
+    filter.position = p
     filter.radius = query.radius
   end
   if search then

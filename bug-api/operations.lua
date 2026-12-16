@@ -1,6 +1,7 @@
 local registry = require("registry")
 local query = require("query")
 local recruitment = require("recruitment")
+local movement = require("movement")
 local limits = recruitment.limits
 local api = {}
 local operations = {api = api, limits = limits}
@@ -12,7 +13,7 @@ local function snapshot(job)
     id = job.id, owner = spec.owner, state = job.state, priority = spec.priority,
     force = spec.force_name, surface = spec.surface_name, created = job.created,
     expires = job.expires, unit_ids = job.unit_ids, count = #job.unit_ids,
-    truncated = job.truncated,
+    truncated = job.truncated, movement = movement.summary(job.route),
   }
 end
 
@@ -35,6 +36,8 @@ local function finish(job, state, reason)
   local swarm = storage.swarm
   local record = snapshot(job)
   record.state, record.reason, record.finished = state, reason, game.tick
+  job.launching = true
+  movement.release(job)
   unlock(job)
   swarm.active[job.id] = nil
   if #swarm.history == limits.history then
@@ -48,10 +51,17 @@ local function finish(job, state, reason)
 end
 
 local function check(job)
-  if game.tick >= job.expires then
+  if game.tick >= job.expires or (job.route and game.tick >= job.route.deadline) then
     return finish(job, "expired", "timeout")
   end
-  local reason = recruitment.scope_error(job.spec) or recruitment.member_error(job)
+  local reason = recruitment.scope_error(job.spec)
+  if not reason then
+    if job.route then
+      reason = movement.error(job)
+    else
+      reason = recruitment.member_error(job)
+    end
+  end
   if reason then
     return finish(job, "failed", reason)
   end
@@ -78,18 +88,14 @@ local function earlier(a, b)
   return a.id < b.id
 end
 
-local function process_queue(waiting)
-  table.sort(waiting, earlier)
-  for i = 1, math.min(#waiting, limits.queue_budget) do
-    local job = waiting[i]
-    local selected, _, truncated, err = recruitment.available(job.spec)
-    job.last_attempt = game.tick
-    job.truncated = truncated
-    if err then
-      finish(job, "failed", err)
-    elseif #selected > 0 then
-      claim(job, selected, truncated)
-    end
+local function attempt(job)
+  local selected, _, truncated, err = recruitment.available(job.spec)
+  job.last_attempt = game.tick
+  job.truncated = truncated
+  if err then
+    finish(job, "failed", err)
+  elseif #selected > 0 then
+    claim(job, selected, truncated)
   end
 end
 
@@ -97,19 +103,29 @@ local function tick(event)
   local phase = event.tick % limits.interval
   local waiting
   for _, job in pairs(storage.swarm.active) do
-    if event.tick >= job.expires then
+    if event.tick >= job.expires or (job.route and event.tick >= job.route.deadline) then
       finish(job, "expired", "timeout")
     elseif job.state == "queued" and phase == 0 then
-      if not check(job) then
-        waiting = waiting or {}
-        waiting[#waiting + 1] = job
-      end
+      waiting = waiting or {}
+      waiting[#waiting + 1] = job
     elseif job.id % limits.interval == phase then
-      check(job)
+      if not check(job) and job.route then
+        local state, reason = movement.step(job)
+        if state then
+          finish(job, state, reason)
+        end
+      end
     end
   end
   if waiting then
-    process_queue(waiting)
+    -- A group creation callback may have cancelled another queued request.
+    table.sort(waiting, earlier)
+    for i = 1, math.min(#waiting, limits.queue_budget) do
+      local job = waiting[i]
+      if storage.swarm.active[job.id] and job.state == "queued" and not check(job) then
+        attempt(job)
+      end
+    end
   end
 end
 
@@ -202,6 +218,9 @@ local function lookup(owner, id)
   if job.spec.owner ~= owner then
     return nil, failure("operation_not_found")
   end
+  if job.launching then
+    return nil, failure("operation_busy")
+  end
   local ended = check(job)
   if ended then
     return nil, ended
@@ -220,7 +239,7 @@ function api.list_operations(owner)
   end
   local result = {}
   for _, job in pairs(storage.swarm.active) do
-    if job.spec.owner == owner and not check(job) then
+    if job.spec.owner == owner and not job.launching and not check(job) then
       result[#result + 1] = snapshot(job)
     end
   end
@@ -232,7 +251,7 @@ end
 
 function api.get_status()
   local swarm = storage.swarm
-  local states = {reserved = 0, queued = 0, suspended = 0}
+  local states = {reserved = 0, queued = 0, suspended = 0, moving = 0}
   local locked = 0
   for _, job in pairs(swarm.active) do
     states[job.state] = states[job.state] + 1
@@ -273,6 +292,9 @@ function api.suspend_operation(owner, id)
   if not job then
     return err
   end
+  if job.route then
+    return failure("movement_active")
+  end
   unlock(job)
   job.state = "suspended"
   return response(job)
@@ -288,6 +310,51 @@ function api.resume_operation(owner, id)
   end
   job.state, job.last_attempt = "queued", game.tick
   return response(job)
+end
+
+local function plan(owner, id, options, preview)
+  local job, err = active(owner, id)
+  if not job then
+    return err
+  end
+  if job.state ~= "reserved" then
+    return failure("not_reserved")
+  end
+  local route, reason = movement.prepare(job, options)
+  if not route then
+    return failure(reason)
+  end
+  if preview then
+    return {ok = true, movement = movement.summary(route)}
+  end
+  local problem = movement.start(job, route)
+  if problem then
+    if problem ~= "movement_limit" then
+      finish(job, "failed", problem)
+    end
+    return failure(problem)
+  end
+  return response(job)
+end
+
+function api.preview_move(owner, id, options)
+  return plan(owner, id, options, true)
+end
+
+function api.move_swarm(owner, id, options)
+  return plan(owner, id, options, false)
+end
+
+function api.return_swarm(owner, id)
+  local job, err = active(owner, id)
+  if not job then
+    return err
+  end
+  if not job.route then
+    return failure("not_moving")
+  end
+  local problem = movement.recall(job)
+  return problem and failure(problem) or response(job)
 end
 
 return operations

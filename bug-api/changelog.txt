@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.3.0
+Date: 2026-12-16
+  Features:
+    - Move reserved units through up to eight waypoints. Recall them or request a return trip.
+    - Preview the first destination and optionally allow a nearby alternative if the route fails.
+    - Verify arrival from member positions and regroup when native movement stops short.
+    - Report progress, bounded retries, timeouts and external changes of control.
+  Changes:
+    - Existing search and reservation calls remain passive. Movement requires an explicit request.
+---------------------------------------------------------------------------------------------------
 Version: 0.2.0
 Date: 2026-12-16
   Features:

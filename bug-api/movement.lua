@@ -1,0 +1,279 @@
+local query = require("query")
+local routes = require("routes")
+local recruitment = require("recruitment")
+local limits = recruitment.limits
+local movement = {}
+
+local function budget()
+  local swarm = storage.swarm
+  if swarm.command_tick ~= game.tick then
+    swarm.command_tick = game.tick
+    swarm.commands = 0
+  end
+  if swarm.commands >= limits.max_starts_per_tick then
+    return false
+  end
+  swarm.commands = swarm.commands + 1
+  return true
+end
+
+local function owns(job)
+  local route = job.route
+  local group = route.group
+  if not group.valid or not group.is_script_driven or group.force ~= job.spec.force
+    or group.surface ~= job.spec.surface or group.parent_group or group.distraction_command then
+    return false
+  end
+  for _, unit in pairs(group.members) do
+    if storage.swarm.locks[unit.unit_number] ~= job.id then
+      return false
+    end
+  end
+  local command = group.command
+  if not command then
+    return true
+  end
+  if route.gathering then
+    return false
+  end
+  return command.type == defines.command.go_to_location and command.destination ~= nil
+    and query.distance_squared(command.destination, route.target) < 0.0001
+    and command.distraction == defines.distraction.none and command.radius == route.stop_radius
+end
+
+function movement.release(job)
+  if job.route and owns(job) then
+    job.route.group.destroy()
+  end
+end
+
+function movement.error(job)
+  if not job.route.group.valid then
+    return "group_lost"
+  end
+  if not owns(job) then
+    return "control_changed"
+  end
+  for _, unit in ipairs(job.members) do
+    if not unit.valid then
+      return "unit_removed"
+    elseif unit.force ~= job.spec.force or unit.surface ~= job.spec.surface then
+      return "scope_changed"
+    elseif not unit.commandable or unit.commandable.parent_group ~= job.route.group then
+      return "member_detached"
+    end
+  end
+end
+
+function movement.summary(route)
+  if not route then
+    return
+  end
+  return {
+    origin = route.origin, waypoint = route.index, legs = #route.points,
+    returning = route.index == route.home_index, deadline = route.deadline,
+    requested = route.points[route.index], target = route.target, arrived = route.arrived,
+    adjustments = route.adjustments, retries = route.used, commands = route.commands,
+    regroups = route.regroups, gathering = route.gathering,
+  }
+end
+
+local function measure(job, target, radius)
+  local arrived, x, y = 0, 0, 0
+  for _, unit in ipairs(job.members) do
+    local p = unit.position
+    x, y = x + p.x, y + p.y
+    if query.distance_squared(p, target) <= radius * radius then
+      arrived = arrived + 1
+    end
+  end
+  return arrived, {x = x / #job.members, y = y / #job.members}
+end
+
+local function send(job, index, target, retry)
+  local r = job.route
+  r.gathering = false
+  r.index, r.target = index, target
+  r.commands = r.commands + 1
+  if retry then
+    r.used = r.used + 1
+  end
+  if query.distance_squared(target, r.points[index]) > 0.0001 then
+    r.adjustments = r.adjustments + 1
+  end
+  r.arrived, r.last_position = measure(job, target, r.radius)
+  r.progress_tick = game.tick
+  r.group.set_command{
+    type = defines.command.go_to_location, destination = target, radius = r.stop_radius,
+    distraction = defines.distraction.none, pathfind_flags = {cache = not retry},
+  }
+  if r.group.valid then
+    r.group.start_moving()
+  end
+end
+
+function movement.prepare(job, options)
+  local route, err = routes.plan(job, options)
+  if not route then
+    return nil, err
+  end
+  local target, reason = routes.target(job, route, 1, 0)
+  if not target then
+    return nil, reason
+  end
+  route.target, route.index = target, 1
+  route.used, route.commands, route.adjustments, route.regroups = 0, 0, 0, 0
+  route.stop_radius = math.min(3, math.floor(route.radius / 2))
+  return route
+end
+
+local function new_group(job, point)
+  -- Creation raises on_unit_group_created synchronously in other mods.
+  job.launching = true
+  local group = job.spec.surface.create_unit_group{position = point, force = job.spec.force}
+  job.launching = nil
+  if not group or not group.valid or group.has_command or not group.is_script_driven
+    or #group.members > 0 or group.parent_group or group.distraction_command
+    or group.force ~= job.spec.force or group.surface ~= job.spec.surface then
+    return nil, "group_unavailable"
+  end
+  local err = recruitment.scope_error(job.spec)
+  if not err then
+    if job.route then
+      err = movement.error(job)
+    else
+      err = recruitment.member_error(job)
+    end
+  end
+  if err then
+    group.destroy()
+    return nil, err
+  end
+  return group
+end
+
+local function join(job, group)
+  for _, unit in ipairs(job.members) do
+    if not group.valid then
+      return "group_lost"
+    end
+    group.add_member(unit)
+    if not unit.valid or not unit.commandable or unit.commandable.parent_group ~= group then
+      return "member_detached"
+    end
+  end
+end
+
+function movement.start(job, route)
+  if not budget() then
+    return "movement_limit"
+  end
+  local arrived, center = measure(job, route.target, route.radius)
+  local close = query.distance_squared(center, route.target) <= 16 ^ 2
+  local group, err = new_group(job, close and route.target or route.origin)
+  if not group then
+    return err
+  end
+  route.group = group
+  job.route = route
+  job.state = "moving"
+  local problem = join(job, group)
+  if problem then
+    return problem
+  end
+  if close then
+    route.arrived, route.last_position = arrived, center
+    route.gathering, route.progress_tick = true, game.tick
+    if query.distance_squared(route.points[1], route.target) > 0.0001 then
+      route.adjustments = 1
+    end
+  else
+    send(job, 1, route.target, false)
+  end
+end
+
+-- The group may finish outside the requested radius. Gather at the actual goal once.
+local function regroup(job)
+  local route = job.route
+  local group, err = new_group(job, route.target)
+  if not group then
+    return "failed", err
+  end
+  route.group.destroy()
+  route.group = group
+  route.gathering = true
+  route.regroups = route.regroups + 1
+  route.progress_tick = game.tick
+  local problem = join(job, group)
+  if problem then
+    return "failed", problem
+  end
+end
+
+function movement.recall(job)
+  local r = job.route
+  if r.index == r.home_index then
+    return "already_returning"
+  end
+  if not budget() then
+    return "movement_limit"
+  end
+  local index = r.index + 1
+  local points = {}
+  for i = 1, r.index do
+    points[i] = r.points[i]
+  end
+  points[index] = r.origin
+  local preview = {
+    points = points, prototype = r.prototype, radius = r.radius,
+    fallback_radius = r.fallback_radius,
+  }
+  local target, err = routes.target(job, preview, index, 0)
+  if not target then
+    return err
+  end
+  r.points, r.home_index = points, index
+  send(job, index, target, false)
+end
+
+function movement.step(job)
+  local r = job.route
+  local arrived, center = measure(job, r.target, r.radius)
+  local advanced = arrived > r.arrived or query.distance_squared(center, r.last_position) >= 1
+  r.arrived = arrived
+  if advanced then
+    r.last_position, r.progress_tick = center, game.tick
+  end
+
+  local index, retry = r.index, false
+  local stopped = not r.gathering and r.group.state == defines.group_state.finished
+  local elapsed = game.tick - r.progress_tick
+  if arrived == #job.members then
+    if index == #r.points then
+      return "completed"
+    end
+    index = index + 1
+  elseif stopped and query.distance_squared(center, r.target) <= 16 ^ 2 then
+    if budget() then
+      return regroup(job)
+    end
+    return
+  elseif elapsed >= r.stall_ticks or (stopped and elapsed >= 30 and r.fallback_radius > 0) then
+    if r.used >= r.retries then
+      return "failed", "stalled"
+    end
+    retry = true
+  else
+    return
+  end
+  if not budget() then
+    return
+  end
+  local target, err = routes.target(job, r, index, retry and r.used + 1 or 0)
+  if not target then
+    return "failed", err
+  end
+  send(job, index, target, retry)
+end
+
+return movement
