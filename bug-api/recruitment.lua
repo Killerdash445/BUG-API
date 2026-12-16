@@ -1,5 +1,6 @@
 local query = require("query")
 local registry = require("registry")
+local policy = require("policy")
 local recruitment = {}
 local limits = {
   max_units = 100,
@@ -22,12 +23,9 @@ local limits = {
 recruitment.limits = limits
 
 local defaults = {min_units = 1, max_units = 10, leave = 0, ttl = 1800, priority = 0}
-local options = {owner = true, allow_wander = true}
+local options = {owner = true, allow_wander = true, player_index = true, single_wander = true}
 
-function recruitment.owner(name)
-  return type(name) == "string" and name ~= script.mod_name and name ~= "base"
-    and script.active_mods[name] ~= nil
-end
+recruitment.owner = policy.owner
 
 function recruitment.exact_ids(ids)
   if not query.plain(ids) then
@@ -111,8 +109,17 @@ function recruitment.validate(request)
     return nil, "invalid_allow_wander"
   end
   spec.allow_wander = request.allow_wander == true
+  if request.single_wander ~= nil and (type(request.single_wander) ~= "boolean"
+    or (request.single_wander and not spec.allow_wander)) then
+    return nil, "invalid_allow_wander"
+  end
+  spec.single_wander = request.single_wander == true or nil
   spec.force_name = spec.force.name
   spec.surface_name = surface.name
+  local denied = policy.attach(spec, request.player_index)
+  if denied then
+    return nil, denied
+  end
   return spec
 end
 
@@ -122,6 +129,7 @@ function recruitment.scope_error(spec)
   elseif not spec.surface.valid then
     return "surface_removed"
   end
+  return policy.check(spec)
 end
 
 function recruitment.configuration_error(spec)
@@ -139,7 +147,7 @@ function recruitment.configuration_error(spec)
   end
 end
 
-local function eligible(unit, allow_wander)
+local function eligible(unit, spec)
   if not unit.valid or not unit.active then
     return false
   end
@@ -147,11 +155,15 @@ local function eligible(unit, allow_wander)
   if activity == "idle" then
     return true
   end
-  if not allow_wander or activity ~= "commanded" then
+  if not spec.allow_wander or activity ~= "commanded" then
     return false
   end
   -- A script can issue the same wander as the engine, so this match is opt-in.
   local order = unit.commandable.command
+  if spec.single_wander and order and order.type == defines.command.compound
+    and order.commands and #order.commands == 1 then
+    order = order.commands[1]
+  end
   return order and order.type == defines.command.wander and order.radius == 10
     and order.distraction == defines.distraction.by_enemy and not order.wander_in_group
     and not order.ticks_to_wait and not order.destination
@@ -167,7 +179,10 @@ local function by_id(spec)
     if unit.force ~= spec.force or unit.surface ~= spec.surface then
       return {}, 0, false, "scope_changed"
     end
-    if not storage.swarm.locks[id] and eligible(unit, spec.allow_wander) then
+    if policy.protected(spec, unit) then
+      return {}, 0, false, "unit_protected"
+    end
+    if not storage.swarm.locks[id] and eligible(unit, spec) then
       selected[#selected + 1] = {id = id, unit = unit}
     end
   end
@@ -192,7 +207,7 @@ function recruitment.available(spec)
   for i = 1, math.min(query.max_results, #matches) do
     local unit = matches[i]
     local id = unit.unit_number
-    if not locks[id] and eligible(unit, spec.allow_wander) then
+    if not locks[id] and not policy.protected(spec, unit) and eligible(unit, spec) then
       candidates[#candidates + 1] = {
         id = id, unit = unit, distance = query.distance_squared(unit.position, filter.position),
       }
@@ -215,7 +230,7 @@ function recruitment.member_error(job)
       return "unit_removed"
     elseif unit.force ~= job.spec.force or unit.surface ~= job.spec.surface then
       return "scope_changed"
-    elseif not eligible(unit, job.spec.allow_wander) then
+    elseif not eligible(unit, job.spec) then
       return "unit_busy"
     end
   end

@@ -1,6 +1,7 @@
 local query = require("query")
 local recruitment = require("recruitment")
 local limits = recruitment.limits
+local policy = require("policy")
 local swarms = {}
 
 function swarms.center(job)
@@ -53,6 +54,9 @@ end
 function swarms.pin(job)
   job.spec.filter = nil
   job.spec.ids = job.unit_ids
+  if job.spec.policy then
+    job.spec.capacity = #job.unit_ids
+  end
 end
 
 local function append(job, unit, id)
@@ -65,6 +69,9 @@ function swarms.split(job, selection)
   local swarm = storage.swarm
   if table_size(swarm.active) >= limits.max_operations then
     return nil, "operation_limit"
+  end
+  if not policy.can_split(job.spec) then
+    return nil, "team_limit"
   end
   local ids
   if query.integer(selection, 1, #job.members - 1) then
@@ -107,10 +114,11 @@ end
 function swarms.merge(job, donor, distance)
   local a, b = job.spec, donor.spec
   if job == donor or a.surface ~= b.surface or a.force ~= b.force
-    or a.allow_wander ~= b.allow_wander then
+    or a.player ~= b.player or a.policy ~= b.policy or a.allow_wander ~= b.allow_wander
+    or a.single_wander ~= b.single_wander then
     return "incompatible_swarms"
   end
-  if #job.members + #donor.members > limits.max_units then
+  if #job.members + #donor.members > (a.policy and a.policy.max_units or limits.max_units) then
     return "invalid_size"
   end
   if distance ~= nil then

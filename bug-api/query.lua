@@ -123,6 +123,7 @@ function helpers.distance_squared(a, b)
   return (a.x - b.x) ^ 2 + (a.y - b.y) ^ 2
 end
 
+helpers.unit_names = unit_names
 helpers.validate = validate
 helpers.activity = activity
 helpers.failure = failure

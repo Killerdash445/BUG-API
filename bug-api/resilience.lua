@@ -116,7 +116,8 @@ function resilience.refill(job)
   local need = p.missing[name]
   local spec = job.spec
   local selected, _, truncated = recruitment.available{
-    surface = spec.surface, allow_wander = spec.allow_wander, min_units = 1, leave = p.leave,
+    surface = spec.surface, policy = spec.policy, allow_wander = spec.allow_wander,
+    min_units = 1, leave = p.leave, single_wander = spec.single_wander,
     max_units = math.min(need, p.budget - p.added, limits.replacement_batch),
     filter = {
       type = "unit", force = spec.force, name = {name}, limit = query.max_results + 1,

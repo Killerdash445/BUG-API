@@ -1,11 +1,11 @@
 {
   "name": "bug-api",
   "title": "Bug API",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "author": "Killerdash117",
   "factorio_version": "2.1",
   "dependencies": [
     "base >= 2.1.25"
   ],
-  "description": "A standalone Lua library for reserving and coordinating swarms. Schedule movement, timed holds and area attacks with automatic recall, casualty rules and limited reinforcements."
+  "description": "A standalone Lua library for coordinating swarms, managing command permissions and cooldowns, and configuring evolution and settlement by team and surface."
 }

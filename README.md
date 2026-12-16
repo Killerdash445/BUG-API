@@ -4,11 +4,11 @@
 
 <p align="center">
   <strong>Find, reserve and move swarms from your Factorio mod.</strong><br>
-  Schedule coordinated departures, chain temporary orders and bring surviving bugs home.
+  Control access to swarms, schedule temporary orders and manage team evolution and expansion.
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Development build <strong>0.5.0</strong></a>
+  <a href="bug-api/info.json">Development build <strong>0.6.0</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -21,6 +21,9 @@
   <a href="#manage-a-swarm">Swarm management</a> ·
   <a href="#move-a-swarm">Movement</a> ·
   <a href="#advanced-orders">Advanced orders</a> ·
+  <a href="#team-policies">Team policies</a> ·
+  <a href="#evolution">Evolution</a> ·
+  <a href="#expansion">Expansion</a> ·
   <a href="#operation-lifecycle">Operation lifecycle</a> ·
   <a href="#limits-and-errors">Limits and errors</a>
 </p>
@@ -30,14 +33,14 @@ Space Age are optional for developers building on top of it. Installing the libr
 alone leaves gameplay unchanged.
 
 > [!IMPORTANT]
-> Reserving bugs leaves their orders alone. A mod must explicitly call `move_swarm`,
-> `issue_orders` or `schedule_orders` to dispatch them. Only an explicit `attack_area`
-> step requests combat. Bug API leaves team relationships unchanged.
+> Reservations leave existing orders alone. Movement, attacks, evolution and
+> settlement require explicit calls. The library never enables a force's native
+> AI or changes diplomacy or the map's expansion settings.
 
 ## Quick start
 
-Add `"bug-api >= 0.5.0"` to your mod's dependencies. For optional use, declare
-`"? bug-api >= 0.5.0"` and check the interface before calling it. Run these examples
+Add `"bug-api >= 0.6.0"` to your mod's dependencies. For optional use, declare
+`"? bug-api >= 0.6.0"` and check the interface before calling it. Run these examples
 in a runtime event after initialisation. Avoid the data stage and `on_load`.
 
 ```lua
@@ -148,6 +151,8 @@ end
 | `min_units`, `max_units`, `leave` | Area defaults are 1, 10 and 0. Maximum size is 100. Minimum plus leave must fit the sample. |
 | `ttl` | Lifetime in ticks, including time queued or suspended. Defaults to 1,800 (30 seconds at 60 UPS). Range 1–216,000. |
 | `priority` | Integer 0–9. Higher wins among equally recent queue attempts. Default 0. |
+| `player_index` | Pass the initiating player's event index when using a managed team's player grants. |
+| `single_wander` | With `allow_wander`, also accept a compound command containing exactly one matching wander. Defaults to false. |
 | `allow_wander` | Defaults to false. Opt in to accept the standard solo wander pattern. Scripts can issue the same pattern. |
 
 Grouped, distracted, inactive or already reserved units are excluded. Factorio may
@@ -338,6 +343,108 @@ Scheduled departures run in start-tick then operation-ID order within the shared
 four-command budget. Progress and action timers are sampled every ten ticks.
 Busy ticks can delay transitions. Hard deadlines are checked every tick.
 
+## Team policies
+
+A team policy applies to **one source force across all surfaces**. It reserves
+that force's Bug API commands for one integrating mod. Other teams keep their
+existing behaviour. Configure it before reserving units.
+
+```lua
+local function configure_team(source, surface)
+  return remote.call("bug-api", "set_team_policy", script.mod_name, source.name, {
+    teams = {"player"}, surfaces = {surface.name}, admins_only = false,
+    allow_move = true, allow_attack = false,
+    max_units = 20, max_active = 3, max_reserved = 40,
+    cooldown = 1800, player_cooldown = 3600,
+  })
+end
+```
+
+Here each player on the existing `player` team may move bugs on the selected
+surface. A command blocks everyone from ordering that source for 30 seconds
+and its sender for 60 seconds at 60 UPS. Other sources can still receive orders.
+
+| Setting | Behaviour |
+| --- | --- |
+| `teams`, `surfaces` | Up to 64 existing names each. Empty teams permit no players. Empty surfaces allow all surfaces. |
+| `admins_only` | Defaults to true. Even admins must belong to a listed team. |
+| `allow_automation` | Allows the owner to omit `player_index`. Off by default. |
+| `allow_move`, `allow_attack` | Off by default. Holds need movement access. Any attack in a sequence requires both grants. |
+| `allow_expansion` | Requires automation access for managed expeditions. Off by default. |
+| `max_units`, `max_active`, `max_reserved` | Defaults and upper limits of 100 per group, 64 operations and 6,400 reserved slots. Quotas include requested maximums and queued or suspended work. |
+| `protected_names`, `protected_ids` | Exclude up to 64 unit prototype names and 256 unit numbers, including replacements. Existing native groups remain excluded. |
+| `cooldown`, `player_cooldown`, `global_cooldown` | Each defaults to 0. Set up to 216,000 ticks for the source, player on that source or shared pool of all sources with a positive global setting. |
+
+Use `get_team_status(owner, force, player_index)` for `managed`, `operations`,
+`capacity` and earliest `ready_tick`. The player argument is optional. A dispatch
+consumes cooldown when accepted, counting from the scheduled start for future
+orders. Cancellation and withdrawal do not refund it. A batch cannot consume
+the same active cooldown twice. Recalls remain available.
+
+Use `set_team_policy(owner, force, options)` to replace a policy. Identical settings
+keep existing operations. Changed permissions, disconnects, team changes or
+lost admin rights end affected work at the next check. Pass `false` to remove
+the policy and restore ordinary API access. Installing the first policy on a
+busy source returns `team_busy`. Supply the actual event player index. Your
+integration must authorise configuration, bind operation IDs to their callers
+and enforce visibility. Mod names are cooperative identifiers.
+
+## Evolution
+
+Call `set_evolution(owner, force, surface, options)` with existing names. This
+controls the actual evolution value of that pair. Assign only one evolution
+controller to a pair. An update replaces any intervening engine or script changes.
+
+| Setting | Behaviour |
+| --- | --- |
+| `initial`, `minimum`, `maximum` | Start at the current value unless supplied. Bounds default to 0 and 1. |
+| `per_minute` | Change per 3,600 ticks. Negative rates allow decay. |
+| `per_pollution`, `position` | Multiply a single sampled chunk's pollution by the rate per minute. A nonzero rate requires a position. |
+| `per_nest_lost` | Change per unit-spawner death on that team and surface since the last update. Silent removal does not count. |
+| `interval` | Minimum gap of 60–216,000 ticks. Default 300. |
+
+Rates default to zero and each accepts −1 to 1. For example,
+`{minimum = 0.1, maximum = 0.7, per_minute = 0.002, per_nest_lost = 0.01}`
+adds 0.002 each minute and 0.01 per lost nest. The bounds apply when the API
+writes. Native evolution can drift between checks. Pass `false` to stop writes
+and let Factorio continue from the current value.
+
+## Expansion
+
+Call `set_expansion(owner, force, surface, options)` to send independent groups
+from one existing nest. Provide `origin = {x = ..., y = ...}` within two tiles
+of the source nest and a unit-spawner prototype such as `spawner = "biter-spawner"`.
+Only enable this for a force whose units may be spent on new nests.
+
+| Setting | Behaviour |
+| --- | --- |
+| `interval`, `timeout` | First and subsequent attempts are at least 3,600 ticks apart by default. The default trip limit is also 3,600. Both accept 60–216,000. |
+| `min_distance`, `max_distance` | Defaults 32–96 tiles. Each accepts 16–256. |
+| `sites` | Optional list of 1–32 positions inside the distance range. Rotate through the list or automatically sample one radial site per attempt. |
+| `names`, `radius` | Recruitment types use the unit query defaults. Search within 1–128 tiles of the origin, default 32. |
+| `min_units`, `max_units`, `leave` | Recruit 5–10 by default and keep 2 eligible locals free. Sizes accept 1–100 and leave accepts 0–155. |
+| `allow_wander` | Off by default. Accepts the solo wander and single wrapped wander forms. |
+| `spacing` | Keep 8–256 tiles from any unit-spawner. Default 24. |
+| `avoid_forces`, `clearance` | Avoid entities of up to 32 named forces within 1–128 tiles of the site. Default clearance 24. |
+| `population_limit` | Block attempts at 1–1,000,000 matching units near the origin. Default 1,000. |
+| `colony_limit` | Block attempts at 1–1,000 same-force nests near the site. Default 10. |
+| `limit_radius` | Local counting radius for both thresholds. Default 128 tiles, range 16–512. |
+
+Construction requires generated terrain, a clear site and eligible arrivals.
+Checks run at dispatch and again before building. Success converts one recruited
+unit into one spawner. Survivors are released. Native spawning and expansion
+continue independently. These thresholds only gate Bug API expeditions.
+
+Use `get_profile(owner, force, surface)` for `current`, `evolution` and `expansion`.
+Check `pending` for the operation ID, `reason` for the last outcome and `built`
+for successful settlements. Cancel or recall pending work before editing a busy
+profile. Pass `false` to disable future attempts. Reapply expansion after changing
+its team policy. Existing nests stay in the world.
+
+Up to 30 force/surface pairs share a round-robin schedule. One pair is checked
+every two ticks while profiles exist. Intervals can run up to one rotation late.
+No profiles are installed automatically.
+
 ## Operation lifecycle
 
 | Call | What it does |
@@ -367,7 +474,7 @@ Historical IDs refer to the former selection.
 - By default, losing a member or its availability ends the reservation. Background
   checks are staggered over ten ticks. A missing integration, force, surface or
   prototype can also end a request. Upgrades retain 0.1.0 unit IDs, 0.2.0 reservations
-  0.3.0 routes and 0.4.0 swarm policies.
+  0.3.0 routes, 0.4.0 swarm policies and 0.5.0 orders.
 - For `invalid_split`, use a non-empty subset of unique member IDs or a smaller
   positive integer. For `incompatible_swarms`, check both IDs and scopes. For
   `too_far`, check centre distance. A combined group above 100 returns `invalid_size`.
@@ -394,6 +501,15 @@ Historical IDs refer to the former selection.
   `operation_ended`, `not_reserved` or `not_suspended`.
 - Reasons include `unit_removed`, `unit_busy`, `scope_changed`, `unit_not_found`, `timeout`,
   `owner_removed`, `force_removed`, `surface_removed` and `prototype_removed`.
+
+- Team checks can return `policy_owner`, `policy_required`, `team_busy`, `policy_changed`,
+  `player_denied`, `invalid_player`, `automation_denied`, `surface_denied`, `command_denied`,
+  `cooldown`, `unit_protected`, `unit_limit` or `team_limit`.
+- Profile checks include `profile_owner`, `profile_limit`, `expansion_denied`,
+  `expansion_busy`, `invalid_bounds`, `invalid_policy_list`, `site_out_of_range`
+  and `invalid_<field>` for an invalid setting. Settlement outcomes include
+  `origin_lost`, `protected_area`, `colony_limit`, `population_limit`, `nest_spacing`,
+  `site_blocked`, `settler_unavailable` and `recalled`.
 
 **Ownership is cooperative.** The caller supplies its mod name. Bug API checks it
 against active mods but cannot authenticate the caller from that string. Enforce

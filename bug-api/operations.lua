@@ -5,6 +5,8 @@ local movement = require("movement")
 local swarms = require("swarms")
 local resilience = require("resilience")
 local orders = require("orders")
+local policy = require("policy")
+local expansion = require("expansion")
 local limits = recruitment.limits
 local api = {}
 local operations = {api = api, limits = limits}
@@ -14,9 +16,11 @@ local function snapshot(job)
   local spec = job.spec
   return {
     id = job.id, owner = spec.owner, state = job.state, priority = spec.priority,
+    player_index = spec.player and spec.player.valid and spec.player.index or nil,
     force = spec.force_name, surface = spec.surface_name, created = job.created,
     expires = job.expires, unit_ids = job.unit_ids, count = #job.unit_ids,
     orders = orders.summary(job.orders),
+    settlement = job.expedition and job.expedition.site,
     merged_into = job.merged_into, resilience = resilience.summary(job.policy),
     truncated = job.truncated, movement = movement.summary(job.route),
   }
@@ -40,8 +44,11 @@ end
 local function finish(job, state, reason)
   local swarm = storage.swarm
   local record = snapshot(job)
-  record.state, record.reason, record.finished = state, reason, game.tick
   job.launching = true
+  if job.expedition then
+    state, reason = expansion.finish(job, state, reason)
+  end
+  record.state, record.reason, record.finished = state, reason, game.tick
   movement.release(job)
   unlock(job)
   swarm.active[job.id] = nil
@@ -359,6 +366,9 @@ function api.configure_swarm(owner, id, options)
   if not job then
     return err
   end
+  if job.expedition then
+    return failure("expansion_busy")
+  end
   local reason = resilience.configure(job, options)
   return reason and failure(reason) or response(job)
 end
@@ -436,7 +446,7 @@ function api.resume_operation(owner, id)
   return response(job)
 end
 
-local function prepare(owner, id, options, start)
+local function prepare(owner, id, options, start, pending)
   local job, problem = active(owner, id)
   if not job then
     return nil, problem
@@ -449,6 +459,17 @@ local function prepare(owner, id, options, start)
   local plan, route, index = orders.plan(job, options, start)
   if not plan then
     return nil, {ok = false, error = route, step = index}
+  end
+  local action = "move"
+  for _, step in ipairs(plan.steps) do
+    if step.action == "attack_area" then
+      action = step.action
+      break
+    end
+  end
+  local denied = policy.command(job.spec, action, pending)
+  if denied then
+    return nil, failure(denied)
   end
   plan.id = id
   return plan, nil, route
@@ -464,6 +485,7 @@ end
 
 local function schedule(plan)
   local job = storage.swarm.active[plan.id]
+  policy.charge(job.spec, plan.start)
   job.orders, job.state = plan, "scheduled"
   return snapshot(job)
 end
@@ -493,12 +515,13 @@ function api.schedule_orders(owner, entries, start, spacing)
     or not query.integer(spacing, 0, limits.max_ttl) then
     return failure("invalid_start")
   end
-  local plans, seen = {}, {}
+  local plans, seen, pending = {}, {}, {}
   for i, entry in ipairs(entries) do
     if not orders.valid_fields(entry, entry_fields) or seen[entry.id] then
       return {ok = false, error = "invalid_batch", entry = i}
     end
-    local plan, err = prepare(owner, entry.id, entry.orders, start + (i - 1) * spacing)
+    local tick = start + (i - 1) * spacing
+    local plan, err = prepare(owner, entry.id, entry.orders, tick, pending)
     if not plan then
       err.entry = i
       return err
@@ -532,6 +555,10 @@ local function plan(owner, id, options, preview)
   if job.state ~= "reserved" then
     return failure("not_reserved")
   end
+  local denied = policy.command(job.spec, "move")
+  if denied then
+    return failure(denied)
+  end
   local route, reason = movement.prepare(job, options)
   if not route then
     return failure(reason)
@@ -539,6 +566,10 @@ local function plan(owner, id, options, preview)
   if preview then
     return {ok = true, movement = movement.summary(route)}
   end
+  if not movement.has_slot() then
+    return failure("movement_limit")
+  end
+  policy.charge(job.spec)
   local problem = movement.start(job, route)
   if problem then
     if problem ~= "movement_limit" then

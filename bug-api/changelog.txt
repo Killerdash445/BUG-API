@@ -1,4 +1,16 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.6.0
+Date: 2026-12-16
+  Features:
+    - Set per-source player, admin, surface and automation permissions.
+    - Limit active groups and reserved units. Protect individual units and prototypes.
+    - Apply team, player and shared cooldowns to movement and scheduled orders.
+    - Manage evolution by force and surface using time, local pollution and nest losses.
+    - Send settlers to selected or sampled sites with local density limits and exclusion zones.
+  Changes:
+    - Existing integrations keep their behaviour until a policy or profile is configured.
+    - Native expansion, AI controls and global map settings remain unchanged.
+---------------------------------------------------------------------------------------------------
 Version: 0.5.0
 Date: 2026-12-16
   Features:
