@@ -30,7 +30,9 @@
 </p>
 
 Bug API is a standalone Lua library. Base Factorio is its only requirement.
-Space Age is an optional dependency. Bug Manager can be installed separately.
+Space Age is an optional dependency. [Bug Manager](https://github.com/Killerdash445/Bug-Manager)
+uses Bug API for temporary Move and Attack orders starting in 1.4.0.
+Bug API works without Bug Manager.
 Installing the library alone leaves gameplay unchanged.
 
 > [!IMPORTANT]
