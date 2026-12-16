@@ -5,7 +5,7 @@ local operations = require("operations")
 local profiles = {api = {}}
 local api = profiles.api
 local failure = query.failure
-local maximum = 30
+local maximum = operations.limits.max_profiles
 
 local rates = {
   minimum = {0, 1, 0}, maximum = {0, 1, 1}, per_minute = {-1, 1, 0},

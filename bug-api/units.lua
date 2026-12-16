@@ -22,7 +22,7 @@ function api.get_capabilities()
   end
   return {
     ok = true,
-    version = script.active_mods[script.mod_name],
+    version = script.active_mods[script.mod_name], api_version = 1,
     max_radius = query.max_radius,
     max_results = query.max_results,
     max_names = query.max_names,

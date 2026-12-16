@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Development build <strong>0.7.0</strong></a>
+  <a href="bug-api/info.json">Release candidate <strong>1.0.0</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -16,6 +16,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#compatibility">Compatibility</a> ·
   <a href="#unit-queries">Unit queries</a> ·
   <a href="#reserve-a-swarm">Reservations</a> ·
   <a href="#manage-a-swarm">Swarm management</a> ·
@@ -39,8 +40,8 @@ alone leaves gameplay unchanged.
 
 ## Quick start
 
-Add `"bug-api >= 0.7.0"` to your mod's dependencies. For optional use, declare
-`"? bug-api >= 0.7.0"` and check the interface before calling it. Run these examples
+Add `"bug-api >= 1.0.0"` to your mod's dependencies. For optional use, declare
+`"? bug-api >= 1.0.0"` and check the interface before calling it. Run these examples
 in a runtime event after initialisation. Avoid the data stage and `on_load`.
 
 ```lua
@@ -65,6 +66,34 @@ local function nearby_biters(player)
 end
 ```
 
+## Compatibility
+
+**Target** · Factorio 2.1, base 2.1.25 or later. Install the same Bug API version
+on the server and each client. The library adds no buttons or commands of its own.
+
+**Interface** · Call `remote.call("bug-api", "get_capabilities")` after checking
+that the interface and method exist. The first public contract uses
+`api_version = 1`. The separate `version` field identifies the installed mod build.
+Use `features[method]` to detect optional calls. Expect additional result fields
+and error codes within 1.x. Breaking changes to documented calls require a new major
+API version. Private builds before 1.0 do not advertise this contract.
+
+**Upgrading** · Back up the save, replace the old ZIP and restart with matching
+versions. Saved IDs, reservations, orders, permissions and profiles carry over.
+Recheck active work with `list_operations(script.mod_name)`. A missing integration,
+team, surface or unit can end an operation. Keep your own records if you need
+more than the last 64 results across all mods.
+
+**Release checks** · Tested on Factorio 2.1.25 with base alone and on a dedicated
+server with a 75-mod setup. Upgrade tests covered saves from 0.1.0 through 0.7.0.
+A mixed swarm resumed its order after a server restart. For a new integration,
+test your own unit types and collision rules on a copy of the save.
+
+**Integrating** · Keep the operation ID returned by a successful reservation.
+Use `preview_orders` before dispatch and `get_operation` to check the outcome.
+Release unused reservations with `cancel_operation`. A successful scheduling
+response confirms acceptance. Check the final state for completion.
+
 ## Unit queries
 
 Call `remote.call("bug-api", method, ...)`. Success returns a table with `ok = true`.
@@ -72,7 +101,7 @@ Invalid requests return `{ok = false, error = "code"}`.
 
 | Method | Result |
 | --- | --- |
-| `get_capabilities()` | Version, supported features and query limits. |
+| `get_capabilities()` | Mod version, API version, supported features, query bounds and operation limits including `limits.max_profiles`. |
 | `find_units(query)` | An array of unit snapshots in `units` and a `truncated` flag. Returned IDs become available for lookup. |
 | `count_units(query)` | A live `count`. Omit both position and radius to count across one surface. |
 | `get_unit(id)` | A fresh snapshot in `unit` for an ID returned by a search, or `unit_not_found` if unknown or removed. |
@@ -378,9 +407,14 @@ and its sender for 60 seconds at 60 UPS. Other sources can still receive orders.
 | `cooldown`, `player_cooldown`, `global_cooldown` | Each defaults to 0. Set up to 216,000 ticks for the source, player on that source or shared pool of all sources with a positive global setting. |
 
 Use `get_team_status(owner, force, player_index)` for `managed`, `operations`,
-`capacity` and earliest `ready_tick`. The player argument is optional. A dispatch
-consumes cooldown when accepted, counting from the scheduled start for future
-orders. Cancellation and withdrawal do not refund it. A batch cannot consume
+`capacity` and the earliest `ready_tick`. The player argument is optional.
+Managed teams also report `max_units`, `max_active`, `max_reserved`, `admins_only`,
+`allow_move`, `allow_attack`, `allow_automation` and `allow_expansion`. These describe
+the policy. Use a preview with the actual player and surface to check a specific
+request.
+
+An accepted dispatch starts the cooldown. For future orders, the cooldown
+counts from the scheduled start. Cancellation and withdrawal do not refund it. A batch cannot consume
 the same active cooldown twice. Recalls remain available.
 
 Use `set_team_policy(owner, force, options)` to replace a policy. Identical settings
@@ -435,6 +469,11 @@ Only enable this for a force whose units may be spent on new nests.
 | `colony_limit` | Block attempts at 1–1,000 same-force nests near the site. Default 10. |
 | `limit_radius` | Local counting radius for both thresholds. Default 128 tiles, range 16–512. |
 
+On a managed team, setup checks the permitted surfaces and the requested maximum
+against the team limits. An invalid configuration returns `surface_denied`,
+`unit_limit` or `team_limit` without replacing a valid profile. Temporary capacity
+and cooldown checks still run at dispatch.
+
 Construction requires generated terrain, a clear site and eligible arrivals.
 Checks run at dispatch and again before building. Success converts one recruited
 unit into one spawner. Survivors are released. Native spawning and expansion
@@ -479,7 +518,7 @@ Historical IDs refer to the former selection.
 - By default, losing a member or its availability ends the reservation. Background
   checks are staggered over ten ticks. A missing integration, force, surface or
   prototype can also end a request. Upgrades retain 0.1.0 unit IDs, 0.2.0 reservations,
-  0.3.0 routes, 0.4.0 swarm policies, 0.5.0 orders and 0.6.0 team profiles.
+  0.3.0 routes, 0.4.0 swarm policies, 0.5.0 orders and team profiles from 0.6.0 and 0.7.0.
 - For `invalid_split`, use a non-empty subset of unique member IDs or a smaller
   positive integer. For `incompatible_swarms`, check both IDs and scopes. For
   `too_far`, check centre distance. A combined group above 100 returns `invalid_size`.

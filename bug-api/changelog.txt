@@ -1,4 +1,18 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.0.0
+Date: 2026-12-16
+  Features:
+    - Find and reserve vanilla or modded units. Split, merge and reinforce swarms.
+    - Coordinate movement, holds, area attacks, recalls and timed orders across mods.
+    - Control access, protected units, capacity and cooldowns per source team.
+    - Configure evolution and settlement independently for each team and surface.
+  Modding:
+    - Discover API version 1, supported methods and limits through get_capabilities.
+    - Read team command settings and the per-group limit through get_team_status.
+    - Existing integrations keep their saved IDs, orders, policies and profiles.
+  Bugfixes:
+    - Reject expansion profiles outside the allowed surfaces or team capacity at setup.
+---------------------------------------------------------------------------------------------------
 Version: 0.7.0
 Date: 2026-12-16
   Bugfixes:

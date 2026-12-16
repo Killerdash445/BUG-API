@@ -108,9 +108,21 @@ function expansion.validate(p, options)
   end
   x.due = game.tick + x.interval
   x.policy = policy.get(p.force)
-  if x.policy and (x.policy.owner ~= p.owner or not x.policy.allow_expansion
-    or not x.policy.allow_automation) then
-    return nil, "expansion_denied"
+  if x.policy then
+    local grant = x.policy
+    if grant.owner ~= p.owner or not grant.allow_expansion or not grant.allow_automation then
+      return nil, "expansion_denied"
+    end
+    local denied = policy.check{policy = grant, force = p.force, surface = p.surface}
+    if denied then
+      return nil, denied
+    end
+    if x.max_units > grant.max_units then
+      return nil, "unit_limit"
+    end
+    if x.max_units > grant.max_reserved then
+      return nil, "team_limit"
+    end
   end
   return x
 end

@@ -146,7 +146,10 @@ function api.get_team_status(owner, name, player_index)
   return {
     ok = true, managed = p ~= nil, operations = active, capacity = reserved,
     ready_tick = p and ready(p, player) or 0, tick = game.tick,
-    max_active = p and p.max_active, max_reserved = p and p.max_reserved,
+    max_units = p and p.max_units, max_active = p and p.max_active,
+    max_reserved = p and p.max_reserved, admins_only = p and p.admins_only,
+    allow_automation = p and p.allow_automation, allow_move = p and p.allow_move,
+    allow_attack = p and p.allow_attack, allow_expansion = p and p.allow_expansion,
   }
 end
 

@@ -5,6 +5,7 @@ local recruitment = {}
 local limits = {
   max_units = 100,
   max_operations = 64,
+  max_profiles = 30,
   max_ttl = 216000,
   history = 64,
   interval = 10,
