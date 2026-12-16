@@ -150,6 +150,18 @@ function api.get_team_status(owner, name, player_index)
   }
 end
 
+local function has_surface(surfaces, current)
+  if surfaces[current.name] == current then
+    return true
+  end
+  for _, surface in pairs(surfaces) do
+    if surface == current then
+      return true
+    end
+  end
+  return false
+end
+
 local function unchanged(old, p)
   for key in pairs(flags) do
     if p[key] ~= old[key] then
@@ -166,7 +178,8 @@ local function unchanged(old, p)
       return false
     end
     for name, value in pairs(p[key]) do
-      if old[key][name] ~= value then
+      if old[key][name] ~= value
+        and (key ~= "surfaces" or not has_surface(old.surfaces, value)) then
         return false
       end
     end
@@ -216,7 +229,7 @@ function policy.check(spec)
   if policy.get(spec.force) ~= p then
     return "policy_changed"
   end
-  if next(p.surfaces) and p.surfaces[spec.surface.name] ~= spec.surface then
+  if next(p.surfaces) and not has_surface(p.surfaces, spec.surface) then
     return "surface_denied"
   end
   local player = spec.player

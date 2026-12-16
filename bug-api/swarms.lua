@@ -50,7 +50,6 @@ local function cluster(job, size)
   return ids
 end
 
--- After editing a roster, resume must never replay the old area search.
 function swarms.pin(job)
   job.spec.filter = nil
   job.spec.ids = job.unit_ids

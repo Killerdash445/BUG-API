@@ -151,15 +151,15 @@ local function eligible(unit, spec)
   if not unit.valid or not unit.active then
     return false
   end
-  local activity = query.activity(unit)
+  local controller = unit.commandable
+  local activity = query.activity(unit, controller)
   if activity == "idle" then
     return true
   end
   if not spec.allow_wander or activity ~= "commanded" then
     return false
   end
-  -- A script can issue the same wander as the engine, so this match is opt-in.
-  local order = unit.commandable.command
+  local order = controller.command
   if spec.single_wander and order and order.type == defines.command.compound
     and order.commands and #order.commands == 1 then
     order = order.commands[1]
@@ -196,7 +196,7 @@ function recruitment.nearest(a, b)
   return a.distance < b.distance
 end
 
-function recruitment.available(spec)
+function recruitment.available(spec, skip_count)
   if spec.ids then
     return by_id(spec)
   end
@@ -204,7 +204,12 @@ function recruitment.available(spec)
   local matches = #filter.name > 0 and spec.surface.find_entities_filtered(filter) or {}
   local candidates = {}
   local locks = storage.swarm.locks
-  for i = 1, math.min(query.max_results, #matches) do
+  local size = math.min(query.max_results, #matches)
+  local required = spec.min_units + spec.leave
+  for i = 1, size do
+    if skip_count and #candidates + size - i + 1 < required then
+      return {}, nil, #matches > query.max_results
+    end
     local unit = matches[i]
     local id = unit.unit_number
     if not locks[id] and not policy.protected(spec, unit) and eligible(unit, spec) then
@@ -224,14 +229,21 @@ function recruitment.available(spec)
   return selected, #candidates, #matches > query.max_results
 end
 
+function recruitment.member_issue(unit, spec)
+  if not unit.valid then
+    return "unit_removed"
+  elseif unit.force ~= spec.force or unit.surface ~= spec.surface then
+    return "scope_changed"
+  elseif not eligible(unit, spec) then
+    return "unit_busy"
+  end
+end
+
 function recruitment.member_error(job)
   for _, unit in ipairs(job.members) do
-    if not unit.valid then
-      return "unit_removed"
-    elseif unit.force ~= job.spec.force or unit.surface ~= job.spec.surface then
-      return "scope_changed"
-    elseif not eligible(unit, job.spec) then
-      return "unit_busy"
+    local issue = recruitment.member_issue(unit, job.spec)
+    if issue then
+      return issue
     end
   end
 end

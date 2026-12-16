@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Development build <strong>0.6.0</strong></a>
+  <a href="bug-api/info.json">Development build <strong>0.7.0</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -39,8 +39,8 @@ alone leaves gameplay unchanged.
 
 ## Quick start
 
-Add `"bug-api >= 0.6.0"` to your mod's dependencies. For optional use, declare
-`"? bug-api >= 0.6.0"` and check the interface before calling it. Run these examples
+Add `"bug-api >= 0.7.0"` to your mod's dependencies. For optional use, declare
+`"? bug-api >= 0.7.0"` and check the interface before calling it. Run these examples
 in a runtime event after initialisation. Avoid the data stage and `on_load`.
 
 ```lua
@@ -207,7 +207,9 @@ Transfers, lost control and conflicting orders still end the operation.
 - One search runs per tick across all mods, oldest due first then lowest operation
   ID. Each swarm waits at least 60 ticks between searches. One search considers up
   to 256 matches of one missing type and recruits at most eight. Missing types
-  rotate. No units are spawned and the original group size is never exceeded.
+  rotate. If a recruit disappears or becomes busy during a group event, the slot
+  stays open for a later search. The API never spawns replacements or exceeds the
+  original group size.
 - Check `operation.resilience` for `target`, `losses`, `added`, `remaining`, `searches`,
   `truncated` and the earliest pending `next_search` tick. Reads never recruit.
   Turn the policy off before splitting, merging, suspending or reconfiguring.
@@ -389,6 +391,9 @@ busy source returns `team_busy`. Supply the actual event player index. Your
 integration must authorise configuration, bind operation IDs to their callers
 and enforce visibility. Mod names are cooperative identifiers.
 
+Surface permissions follow the original surface when it is renamed. Use its new
+name for subsequent calls. A different surface with the old name needs its own grant.
+
 ## Evolution
 
 Call `set_evolution(owner, force, surface, options)` with existing names. This
@@ -473,8 +478,8 @@ Historical IDs refer to the former selection.
   goes first, then priority, then operation ID. Immediate requests bypass the queue.
 - By default, losing a member or its availability ends the reservation. Background
   checks are staggered over ten ticks. A missing integration, force, surface or
-  prototype can also end a request. Upgrades retain 0.1.0 unit IDs, 0.2.0 reservations
-  0.3.0 routes, 0.4.0 swarm policies and 0.5.0 orders.
+  prototype can also end a request. Upgrades retain 0.1.0 unit IDs, 0.2.0 reservations,
+  0.3.0 routes, 0.4.0 swarm policies, 0.5.0 orders and 0.6.0 team profiles.
 - For `invalid_split`, use a non-empty subset of unique member IDs or a smaller
   positive integer. For `incompatible_swarms`, check both IDs and scopes. For
   `too_far`, check centre distance. A combined group above 100 returns `invalid_size`.
@@ -482,8 +487,11 @@ Historical IDs refer to the former selection.
   `invalid_radius` or `invalid_leave`. Disable an existing policy for `policy_active`.
   The terminal reason `below_minimum` means too few members survived.
 - Four movement starts or route changes can run per tick across all mods. For
-  `movement_limit` or `operation_busy`, try again on a later tick. Automatic route
-  changes wait for budget. Check for `not_moving`, `movement_active` or `already_returning`.
+  `movement_limit` or `operation_busy`, try again on a later tick. Group event
+  handlers can receive `operation_busy` while the API is changing membership.
+  Automatic route changes wait for a free slot. A blocked manual recall leaves the
+  existing route in place and does not use a movement slot.
+  Check for `not_moving`, `movement_active` or `already_returning`.
 - Scheduling errors include `invalid_batch`, `invalid_start`, `not_scheduled`,
   `invalid_orders`, `invalid_steps`, `invalid_step`, `invalid_action`, `invalid_duration`,
   `invalid_attack_radius`, `invalid_arrival`, `invalid_cycles`, `invalid_recall` and

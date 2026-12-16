@@ -105,7 +105,6 @@ function resilience.reconcile(job)
   end
 end
 
--- Cycle missing types so a shortage of one type cannot block the others.
 function resilience.refill(job)
   local p = job.policy
   local name = table.remove(p.queue, 1)
@@ -126,27 +125,36 @@ function resilience.refill(job)
   }
   p.searches, p.truncated = p.searches + 1, truncated
   p.cooldown = game.tick + limits.replacement_interval
-  if #selected < need then
-    p.missing[name] = need - #selected
-    p.queue[#p.queue + 1] = name
-  else
-    p.missing[name] = nil
-  end
-  if #selected > 0 then
-    for _, member in ipairs(selected) do
-      local unit = member.unit
+  local added = 0
+  for _, member in ipairs(selected) do
+    local unit = member.unit
+    if not storage.swarm.locks[member.id] and not recruitment.member_issue(unit, spec) then
       if job.route then
-        local group = job.route.group
-        group.add_member(unit)
-        if not unit.valid or not unit.commandable or unit.commandable.parent_group ~= group then
-          return "member_detached"
+        local issue = recruitment.scope_error(spec) or movement.error(job)
+        if issue then
+          return issue
         end
       end
       registry.remember(unit)
       storage.swarm.locks[member.id] = job.id
       local i = #job.members + 1
       job.members[i], job.unit_ids[i], p.names[i] = unit, member.id, name
-      p.added = p.added + 1
+      p.added, added = p.added + 1, added + 1
+      if job.route then
+        job.route.group.add_member(unit)
+      end
+    end
+  end
+  if added < need then
+    p.missing[name] = need - added
+    p.queue[#p.queue + 1] = name
+  else
+    p.missing[name] = nil
+  end
+  if added > 0 and job.route then
+    local issue = recruitment.scope_error(spec) or movement.error(job)
+    if issue then
+      return issue
     end
     movement.roster_changed(job)
   end

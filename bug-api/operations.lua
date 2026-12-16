@@ -17,7 +17,8 @@ local function snapshot(job)
   return {
     id = job.id, owner = spec.owner, state = job.state, priority = spec.priority,
     player_index = spec.player and spec.player.valid and spec.player.index or nil,
-    force = spec.force_name, surface = spec.surface_name, created = job.created,
+    force = spec.force_name, created = job.created,
+    surface = spec.surface.valid and spec.surface.name or spec.surface_name,
     expires = job.expires, unit_ids = job.unit_ids, count = #job.unit_ids,
     orders = orders.summary(job.orders),
     settlement = job.expedition and job.expedition.site,
@@ -109,7 +110,7 @@ local function earlier(a, b)
 end
 
 local function attempt(job)
-  local selected, _, truncated, err = recruitment.available(job.spec)
+  local selected, _, truncated, err = recruitment.available(job.spec, true)
   job.last_attempt = game.tick
   job.truncated = truncated
   if err then
@@ -183,7 +184,6 @@ local function tick(event)
     launch(starts)
   end
   if waiting then
-    -- A group creation callback may have cancelled another queued request.
     table.sort(waiting, earlier)
     for i = 1, math.min(#waiting, limits.queue_budget) do
       local job = waiting[i]
@@ -244,7 +244,7 @@ local function create(request, queued)
     expires = game.tick + spec.ttl, last_attempt = game.tick, members = {}, unit_ids = {},
   }
   if not queued then
-    local selected, _, truncated, reason = recruitment.available(spec)
+    local selected, _, truncated, reason = recruitment.available(spec, true)
     if #selected == 0 then
       return failure(reason or "insufficient_units")
     end

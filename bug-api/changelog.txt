@@ -1,4 +1,17 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.0
+Date: 2026-12-16
+  Bugfixes:
+    - Keep movement slots available when a recall or route change has no valid destination.
+    - Keep surface permissions and active reservations when a surface is renamed.
+    - Report the current surface name for active operations.
+    - Prevent group event callbacks from reading partially assembled swarms.
+    - Retry missing reinforcements if another mod removes or claims a candidate.
+    - Preserve external group members when releasing a swarm.
+  Optimizations:
+    - Check moving groups directly and reuse unit controllers during recruitment.
+    - Stop recruitment checks early when too few eligible units can remain.
+---------------------------------------------------------------------------------------------------
 Version: 0.6.0
 Date: 2026-12-16
   Features:

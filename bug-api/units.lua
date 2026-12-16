@@ -63,7 +63,7 @@ function api.find_units(options)
 end
 
 function api.get_unit(id)
-  if not query.number_in(id, 1, 9007199254740991) or id % 1 ~= 0 then
+  if not query.integer(id, 1, 9007199254740991) then
     return query.failure("invalid_id")
   end
   local unit = registry.get(id)

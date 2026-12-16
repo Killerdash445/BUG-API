@@ -115,7 +115,6 @@ local function clear(job, route, point)
   }
 end
 
--- Probe the approach side first. A walkable destination can still be inside a sealed area.
 local function alternative(job, route, goal, from, retry)
   local radius = route.fallback_radius
   if radius == 0 then

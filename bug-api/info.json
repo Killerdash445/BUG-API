@@ -1,7 +1,7 @@
 {
   "name": "bug-api",
   "title": "Bug API",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "author": "Killerdash117",
   "factorio_version": "2.1",
   "dependencies": [

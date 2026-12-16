@@ -33,7 +33,7 @@ local function unit_names(names)
   local count, highest = 0, 0
   for index, name in pairs(names or defaults) do
     count = count + 1
-    if not number_in(index, 1, max_names) or index % 1 ~= 0 or type(name) ~= "string" then
+    if not helpers.integer(index, 1, max_names) or type(name) ~= "string" then
       return
     end
     highest = math.max(highest, index)
@@ -93,7 +93,7 @@ local function validate(query, search)
     if limit == nil then
       limit = 64
     end
-    if not number_in(limit, 1, max_results) or limit % 1 ~= 0 then
+    if not helpers.integer(limit, 1, max_results) then
       return nil, "invalid_limit"
     end
     filter.limit = limit + 1
@@ -101,8 +101,8 @@ local function validate(query, search)
   return surface, filter
 end
 
-local function activity(unit)
-  local controller = unit.commandable
+local function activity(unit, controller)
+  controller = controller or unit.commandable
   if not controller then
     return "unknown"
   elseif controller.parent_group then
