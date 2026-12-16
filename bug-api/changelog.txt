@@ -1,4 +1,16 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.5.0
+Date: 2026-12-16
+  Features:
+    - Schedule single swarms or coordinate up to 16 reservations per batch.
+    - Chain movement, timed holds and area attacks. Repeat a sequence up to 16 times.
+    - Set arrival thresholds, travel limits, automatic recall conditions and return radius.
+    - Preview plans, withdraw pending orders and inspect progress or the reason for recall.
+  Changes:
+    - Share the existing movement budget across scheduled departures and command changes.
+    - Detect stalled orders when members circle a destination without getting closer.
+    - Keep existing reservations and routes unchanged unless a mod requests new orders.
+---------------------------------------------------------------------------------------------------
 Version: 0.4.0
 Date: 2026-12-16
   Features:

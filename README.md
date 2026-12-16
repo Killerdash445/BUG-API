@@ -4,11 +4,11 @@
 
 <p align="center">
   <strong>Find, reserve and move swarms from your Factorio mod.</strong><br>
-  Split and combine groups, send them through waypoints and replace lost members.
+  Schedule coordinated departures, chain temporary orders and bring surviving bugs home.
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Development build <strong>0.4.0</strong></a>
+  <a href="bug-api/info.json">Development build <strong>0.5.0</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -20,6 +20,7 @@
   <a href="#reserve-a-swarm">Reservations</a> ·
   <a href="#manage-a-swarm">Swarm management</a> ·
   <a href="#move-a-swarm">Movement</a> ·
+  <a href="#advanced-orders">Advanced orders</a> ·
   <a href="#operation-lifecycle">Operation lifecycle</a> ·
   <a href="#limits-and-errors">Limits and errors</a>
 </p>
@@ -29,13 +30,14 @@ Space Age are optional for developers building on top of it. Installing the libr
 alone leaves gameplay unchanged.
 
 > [!IMPORTANT]
-> A reservation tells cooperating mods which bugs are already claimed. Only an
-> explicit `move_swarm` call gives them a movement order. Other units keep their orders.
+> Reserving bugs leaves their orders alone. A mod must explicitly call `move_swarm`,
+> `issue_orders` or `schedule_orders` to dispatch them. Only an explicit `attack_area`
+> step requests combat. Bug API leaves team relationships unchanged.
 
 ## Quick start
 
-Add `"bug-api >= 0.4.0"` to your mod's dependencies. For optional use, declare
-`"? bug-api >= 0.4.0"` and check the interface before calling it. Run these examples
+Add `"bug-api >= 0.5.0"` to your mod's dependencies. For optional use, declare
+`"? bug-api >= 0.5.0"` and check the interface before calling it. Run these examples
 in a runtime event after initialisation. Avoid the data stage and `on_load`.
 
 ```lua
@@ -155,7 +157,7 @@ settings, that ends its reservation. Check the current operation before relying 
 ## Manage a swarm
 
 Use these calls with the operation ID from a reservation. Inspect or configure a
-reserved or moving group. Split and merge before dispatch.
+reserved, scheduled or moving group. Split and merge before scheduling.
 
 | Call | Result |
 | --- | --- |
@@ -257,7 +259,84 @@ target by up to `fallback_radius` tiles. Arrival is measured from that target.
 **Release.** Completion, cancellation or timeout disbands the API group and leaves
 survivors alive. A changed group command or extra member causes Bug API to yield
 control. Identical replacement commands cannot always be distinguished. Use
-`cancel_operation` to stop a trip. Suspension applies only before movement starts.
+`cancel_operation` to stop a trip. Withdraw scheduled orders before suspending.
+
+## Advanced orders
+
+Use a plan when a group needs several temporary jobs. Start with a **reserved**
+operation. This example waits one second, goes to a rally point, holds for five
+seconds and returns. At 60 updates per second, the recall timer gives the swarm
+up to 20 seconds away and the overall deadline allows another 10 seconds to get home.
+The reservation must last long enough to cover the delay and trip.
+
+```lua
+local function send_patrol(id, point)
+  local plan = {
+    steps = {
+      {
+        action = "hold", destination = point, radius = 8,
+        arrival_percent = 80, duration = 300, fallback_radius = 4,
+      },
+    },
+    return_home = true, home_radius = 10, on_failure = "return",
+    recall_after = 1200, timeout = 1800,
+  }
+  return remote.call("bug-api", "issue_orders", script.mod_name, id, plan, game.tick + 60)
+end
+```
+
+| Call | Result |
+| --- | --- |
+| `preview_orders(owner, id, plan, start)` | Checks the plan, generated destinations and first approach. Returns `orders` and `movement`. |
+| `issue_orders(owner, id, plan, start)` | Schedules one reservation. Check `operation.state` for actual departure. |
+| `schedule_orders(owner, entries, start, spacing)` | Schedules 1–16 distinct reservations. Each entry is `{id = id, orders = plan}`. Returns `operations` in input order. |
+| `withdraw_orders(owner, id)` | Removes pending orders and keeps the reservation. After departure use `return_swarm` or `cancel_operation`. |
+
+**Coordinated departures.** Use an absolute game tick for `start` (default next
+tick). Use `spacing = 0` for a shared start or a positive number of ticks between
+entries. The whole batch must pass validation before scheduling. Invalid entries
+return a one-based `entry` and, where available, `step`. Each swarm is checked again
+at launch and can then fail independently. A scheduled reservation still needs
+eligible units. For delays, consider the opt-in `allow_wander` setting above.
+
+**Build a plan** with a dense `steps` array of 1–12 entries. Each needs an `action`
+and `destination = {x = ..., y = ...}` on the reservation's surface.
+
+| Action | Behaviour after arrival |
+| --- | --- |
+| `move` | Proceed to the next step. Omit `duration`. |
+| `hold` | Stop the group for `duration` ticks. |
+| `attack_area` | Request Factorio's area attack around the original destination for `duration` ticks. Set `attack_radius` to 1–64 tiles. Only native hostile targets qualify. |
+
+Duration is 1–216,000 ticks. An early finish of the native area command allows
+another attempt at most once per 60 ticks. Set `fallback_radius` for an occupied
+approach point. It only shifts the approach. An area attack completing its allotted
+time does not guarantee destruction of every target.
+
+Each step accepts the movement settings `radius`, `fallback_radius`, `stall_ticks`
+and `retries` above. Use `arrival_percent` (1–100, default 100) to proceed once
+that percentage of current members arrives, rounded up. All members still belong
+to the swarm. Set `travel_timeout` to cap the approach in ticks, excluding the action.
+
+| Plan option | Behaviour |
+| --- | --- |
+| `cycles` | Repeat the sequence 1–16 times. Default 1. |
+| `return_home` | Return after the final cycle. Otherwise release the group there. |
+| `home_radius` | Require all survivors to reach this radius (2–64 tiles) around the first member's departure point. Defaults to the active step's radius. |
+| `recall_after` | Automatically recall this many ticks after the scheduled start. Leave time for the return before the deadline. |
+| `recall_below` | Recall when membership falls below this number. Enable survival first and keep its minimum below this threshold. Losing too many still ends the operation. |
+| `on_failure` | Default `"fail"`. Use `"return"` to attempt recall after a stall, travel timeout or blocked onward route. Lost ownership always ends control. |
+| `timeout` | Hard limit from scheduled start, including the return trip. Expiry releases the group. The original reservation deadline always applies. |
+
+**Read progress** from `get_operation(owner, id).operation.orders`. Compare `start`
+with actual `started`, then inspect `phase`, `step`, `cycle`, `completed`, `until_tick`
+and `deadline`. During a trip, `movement` covers the current leg. A successful
+early return can also end as `completed`. Check `recall_reason` for `manual`, `timer`,
+`losses`, `finished` or a route failure. Cancel to release immediately.
+
+Scheduled departures run in start-tick then operation-ID order within the shared
+four-command budget. Progress and action timers are sampled every ten ticks.
+Busy ticks can delay transitions. Hard deadlines are checked every tick.
 
 ## Operation lifecycle
 
@@ -275,7 +354,7 @@ control. Identical replacement commands cannot always be distinguished. Use
 | `get_status()` | Returns tick, counts by state, reserved and tracked unit totals and history size. |
 
 A successful single-operation call returns `result.operation`. Read its `id`, `state`,
-`unit_ids`, `count`, `created` and `expires`. Both `reserved` and `moving` hold bugs. The other active
+`unit_ids`, `count`, `created` and `expires`. The `reserved`, `scheduled` and `moving` states hold bugs. Other active
 states are `queued` and `suspended`. Finished records have a `finished` tick, final state
 (`completed`, `cancelled`, `expired`, `merged` or `failed`) and, where applicable, a `reason`.
 Historical IDs refer to the former selection.
@@ -288,7 +367,7 @@ Historical IDs refer to the former selection.
 - By default, losing a member or its availability ends the reservation. Background
   checks are staggered over ten ticks. A missing integration, force, surface or
   prototype can also end a request. Upgrades retain 0.1.0 unit IDs, 0.2.0 reservations
-  and 0.3.0 routes.
+  0.3.0 routes and 0.4.0 swarm policies.
 - For `invalid_split`, use a non-empty subset of unique member IDs or a smaller
   positive integer. For `incompatible_swarms`, check both IDs and scopes. For
   `too_far`, check centre distance. A combined group above 100 returns `invalid_size`.
@@ -298,6 +377,11 @@ Historical IDs refer to the former selection.
 - Four movement starts or route changes can run per tick across all mods. For
   `movement_limit` or `operation_busy`, try again on a later tick. Automatic route
   changes wait for budget. Check for `not_moving`, `movement_active` or `already_returning`.
+- Scheduling errors include `invalid_batch`, `invalid_start`, `not_scheduled`,
+  `invalid_orders`, `invalid_steps`, `invalid_step`, `invalid_action`, `invalid_duration`,
+  `invalid_attack_radius`, `invalid_arrival`, `invalid_cycles`, `invalid_recall` and
+  `invalid_on_failure`. A launch can fail with `recall_due` or `below_recall` before
+  departure. A step exceeding its travel limit reports `travel_timeout`.
 - Check route input for `invalid_route`, `invalid_destination`, `invalid_waypoints`,
   `invalid_return_home`, `invalid_fallback_radius`, `invalid_retries`, `invalid_timeout`
   or `invalid_stall_ticks`. A rejected preview leaves a valid reservation intact.

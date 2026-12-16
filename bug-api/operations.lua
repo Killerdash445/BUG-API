@@ -4,6 +4,7 @@ local recruitment = require("recruitment")
 local movement = require("movement")
 local swarms = require("swarms")
 local resilience = require("resilience")
+local orders = require("orders")
 local limits = recruitment.limits
 local api = {}
 local operations = {api = api, limits = limits}
@@ -15,6 +16,7 @@ local function snapshot(job)
     id = job.id, owner = spec.owner, state = job.state, priority = spec.priority,
     force = spec.force_name, surface = spec.surface_name, created = job.created,
     expires = job.expires, unit_ids = job.unit_ids, count = #job.unit_ids,
+    orders = orders.summary(job.orders),
     merged_into = job.merged_into, resilience = resilience.summary(job.policy),
     truncated = job.truncated, movement = movement.summary(job.route),
   }
@@ -53,8 +55,13 @@ local function finish(job, state, reason)
   return {ok = true, operation = record}
 end
 
+local function expired(job)
+  local plan = job.orders or job.route
+  return game.tick >= job.expires or (plan and game.tick >= plan.deadline)
+end
+
 local function check(job)
-  if game.tick >= job.expires or (job.route and game.tick >= job.route.deadline) then
+  if expired(job) then
     return finish(job, "expired", "timeout")
   end
   local reason = recruitment.scope_error(job.spec)
@@ -117,18 +124,43 @@ local function reinforce(first)
   end
 end
 
+local function launch(due)
+  table.sort(due, function(a, b)
+    if a.start ~= b.start then
+      return a.start < b.start
+    end
+    return a.id < b.id
+  end)
+  for i = 1, math.min(#due, limits.max_starts_per_tick) do
+    if not movement.has_slot() then
+      break
+    end
+    local entry = due[i]
+    local job = storage.swarm.active[entry.id]
+    if job and job.orders == entry and not check(job) then
+      local err = orders.depart(job)
+      if err and err ~= "movement_limit" then
+        finish(job, "failed", err)
+      end
+    end
+  end
+end
+
 local function tick(event)
   local phase = event.tick % limits.interval
-  local waiting, first, due
+  local waiting, first, due, starts
   for _, job in pairs(storage.swarm.active) do
-    if event.tick >= job.expires or (job.route and event.tick >= job.route.deadline) then
+    if expired(job) then
       finish(job, "expired", "timeout")
+    elseif job.state == "scheduled" and job.orders.start <= event.tick then
+      starts = starts or {}
+      starts[#starts + 1] = job.orders
     elseif job.state == "queued" and phase == 0 then
       waiting = waiting or {}
       waiting[#waiting + 1] = job
     elseif job.id % limits.interval == phase then
       if not check(job) and job.route then
-        local state, reason = movement.step(job)
+        local state, reason = orders.step(job)
         if state then
           finish(job, state, reason)
         end
@@ -139,6 +171,9 @@ local function tick(event)
       and (not first or time < due or (time == due and job.id < first.id)) then
       first, due = job, time
     end
+  end
+  if starts then
+    launch(starts)
   end
   if waiting then
     -- A group creation callback may have cancelled another queued request.
@@ -277,7 +312,7 @@ end
 
 function api.get_status()
   local swarm = storage.swarm
-  local states = {reserved = 0, queued = 0, suspended = 0, moving = 0}
+  local states = {reserved = 0, queued = 0, suspended = 0, scheduled = 0, moving = 0}
   local locked = 0
   for _, job in pairs(swarm.active) do
     states[job.state] = states[job.state] + 1
@@ -302,7 +337,7 @@ local function roster(owner, id, edit)
   if not job then
     return nil, err
   end
-  if job.state ~= "reserved" and (edit or not job.route) then
+  if job.state ~= "reserved" and (edit or not (job.route or job.orders)) then
     return nil, failure("not_reserved")
   end
   if edit and job.policy then
@@ -378,7 +413,7 @@ function api.suspend_operation(owner, id)
   if not job then
     return err
   end
-  if job.route then
+  if job.route or job.orders then
     return failure("movement_active")
   end
   if job.policy then
@@ -398,6 +433,94 @@ function api.resume_operation(owner, id)
     return failure("not_suspended")
   end
   job.state, job.last_attempt = "queued", game.tick
+  return response(job)
+end
+
+local function prepare(owner, id, options, start)
+  local job, problem = active(owner, id)
+  if not job then
+    return nil, problem
+  elseif job.state ~= "reserved" then
+    return nil, failure("not_reserved")
+  end
+  if start == nil then
+    start = game.tick + 1
+  end
+  local plan, route, index = orders.plan(job, options, start)
+  if not plan then
+    return nil, {ok = false, error = route, step = index}
+  end
+  plan.id = id
+  return plan, nil, route
+end
+
+function api.preview_orders(owner, id, options, start)
+  local plan, err, route = prepare(owner, id, options, start)
+  if not plan then
+    return err
+  end
+  return {ok = true, orders = orders.summary(plan), movement = movement.summary(route)}
+end
+
+local function schedule(plan)
+  local job = storage.swarm.active[plan.id]
+  job.orders, job.state = plan, "scheduled"
+  return snapshot(job)
+end
+
+function api.issue_orders(owner, id, options, start)
+  local plan, err = prepare(owner, id, options, start)
+  if not plan then
+    return err
+  end
+  return {ok = true, operation = schedule(plan)}
+end
+
+local entry_fields = {id = true, orders = true}
+
+function api.schedule_orders(owner, entries, start, spacing)
+  local size = orders.length(entries, limits.max_batch)
+  if not size then
+    return failure("invalid_batch")
+  end
+  if start == nil then
+    start = game.tick + 1
+  end
+  if spacing == nil then
+    spacing = 0
+  end
+  if not query.integer(start, game.tick, game.tick + limits.max_ttl)
+    or not query.integer(spacing, 0, limits.max_ttl) then
+    return failure("invalid_start")
+  end
+  local plans, seen = {}, {}
+  for i, entry in ipairs(entries) do
+    if not orders.valid_fields(entry, entry_fields) or seen[entry.id] then
+      return {ok = false, error = "invalid_batch", entry = i}
+    end
+    local plan, err = prepare(owner, entry.id, entry.orders, start + (i - 1) * spacing)
+    if not plan then
+      err.entry = i
+      return err
+    end
+    seen[entry.id], plans[i] = true, plan
+  end
+  local result = {}
+  for i, plan in ipairs(plans) do
+    result[i] = schedule(plan)
+  end
+  return {ok = true, operations = result}
+end
+
+function api.withdraw_orders(owner, id)
+  local job, err = active(owner, id)
+  if not job then
+    return err
+  end
+  if job.state ~= "scheduled" then
+    return failure("not_scheduled")
+  end
+  job.orders, job.state = nil, "reserved"
   return response(job)
 end
 
@@ -442,7 +565,7 @@ function api.return_swarm(owner, id)
   if not job.route then
     return failure("not_moving")
   end
-  local problem = movement.recall(job)
+  local problem = orders.recall(job, "manual")
   return problem and failure(problem) or response(job)
 end
 

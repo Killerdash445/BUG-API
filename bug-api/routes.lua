@@ -54,7 +54,7 @@ function routes.representative(members)
   return largest
 end
 
-function routes.plan(job, options)
+function routes.validate(surface, options)
   if not query.plain(options) then
     return nil, "invalid_route"
   end
@@ -84,14 +84,23 @@ function routes.plan(job, options)
     return nil, "invalid_timeout"
   end
 
-  local points, err = stops(job.spec.surface, options)
+  local points, err = stops(surface, options)
   if not points then
+    return nil, err
+  end
+  route.points = points
+  return route
+end
+
+function routes.plan(job, options)
+  local route, err = routes.validate(job.spec.surface, options)
+  if not route then
     return nil, err
   end
   route.origin = job.members[1].position
   route.prototype = routes.representative(job.members)
-  route.points = points
   if options.return_home then
+    local points = route.points
     route.home_index = #points + 1
     points[route.home_index] = route.origin
   end

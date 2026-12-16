@@ -4,6 +4,11 @@ local recruitment = require("recruitment")
 local limits = recruitment.limits
 local movement = {}
 
+function movement.has_slot()
+  local swarm = storage.swarm
+  return swarm.command_tick ~= game.tick or swarm.commands < limits.max_starts_per_tick
+end
+
 local function budget()
   local swarm = storage.swarm
   if swarm.command_tick ~= game.tick then
@@ -33,7 +38,13 @@ local function owns(job)
   if not command then
     return true
   end
-  if route.gathering then
+  if route.activity == "hold" then
+    return command.type == defines.command.stop and command.distraction == defines.distraction.none
+  elseif route.activity == "attack_area" then
+    return command.type == defines.command.attack_area and command.destination ~= nil
+      and query.distance_squared(command.destination, route.points[1]) < 0.0001
+      and command.radius == route.attack_radius and command.distraction == defines.distraction.none
+  elseif route.gathering then
     return false
   end
   return command.type == defines.command.go_to_location and command.destination ~= nil
@@ -79,28 +90,31 @@ function movement.summary(route)
 end
 
 local function measure(job, target, radius)
-  local arrived, x, y = 0, 0, 0
+  local arrived, x, y, remaining = 0, 0, 0, 0
   for _, unit in ipairs(job.members) do
     local p = unit.position
     x, y = x + p.x, y + p.y
-    if query.distance_squared(p, target) <= radius * radius then
+    local d = query.distance_squared(p, target)
+    if d <= radius * radius then
       arrived = arrived + 1
+    elseif job.orders then
+      remaining = remaining + math.sqrt(d) - radius
     end
   end
-  return arrived, {x = x / #job.members, y = y / #job.members}
+  return arrived, {x = x / #job.members, y = y / #job.members}, remaining
 end
 
 function movement.roster_changed(job)
   local route = job.route
   if route and #job.members > 0 then
     route.prototype = routes.representative(job.members)
-    route.arrived, route.last_position = measure(job, route.target, route.radius)
+    route.arrived, route.last_position, route.remaining = measure(job, route.target, route.radius)
   end
 end
 
 local function send(job, index, target, retry)
   local r = job.route
-  r.gathering = false
+  r.gathering, r.activity = false, nil
   r.index, r.target = index, target
   r.commands = r.commands + 1
   if retry then
@@ -109,7 +123,7 @@ local function send(job, index, target, retry)
   if query.distance_squared(target, r.points[index]) > 0.0001 then
     r.adjustments = r.adjustments + 1
   end
-  r.arrived, r.last_position = measure(job, target, r.radius)
+  r.arrived, r.last_position, r.remaining = measure(job, target, r.radius)
   r.progress_tick = game.tick
   r.group.set_command{
     type = defines.command.go_to_location, destination = target, radius = r.stop_radius,
@@ -176,7 +190,7 @@ function movement.start(job, route)
   if not budget() then
     return "movement_limit"
   end
-  local arrived, center = measure(job, route.target, route.radius)
+  local arrived, center, remaining = measure(job, route.target, route.radius)
   local close = query.distance_squared(center, route.target) <= 16 ^ 2
   local group, err = new_group(job, close and route.target or route.origin)
   if not group then
@@ -190,7 +204,7 @@ function movement.start(job, route)
     return problem
   end
   if close then
-    route.arrived, route.last_position = arrived, center
+    route.arrived, route.last_position, route.remaining = arrived, center, remaining
     route.gathering, route.progress_tick = true, game.tick
     if query.distance_squared(route.points[1], route.target) > 0.0001 then
       route.adjustments = 1
@@ -218,6 +232,37 @@ local function regroup(job)
   end
 end
 
+function movement.redirect(job, route)
+  if not budget() then
+    return "movement_limit"
+  end
+  local old = job.route
+  route.group, route.origin = old.group, old.origin
+  job.route = route
+  send(job, 1, route.target, false)
+end
+
+function movement.activity(job, step)
+  if not budget() then
+    return false
+  end
+  local route = job.route
+  route.gathering = false
+  route.activity, route.attack_radius = step.action, step.attack_radius
+  route.commands = route.commands + 1
+  local command = {type = defines.command.stop, distraction = defines.distraction.none}
+  if step.action == "attack_area" then
+    command.type = defines.command.attack_area
+    command.destination = route.points[1]
+    command.radius = step.attack_radius
+  end
+  route.group.set_command(command)
+  if route.group.valid then
+    route.group.start_moving()
+  end
+  return true
+end
+
 function movement.recall(job)
   local r = job.route
   if r.index == r.home_index then
@@ -241,22 +286,33 @@ function movement.recall(job)
     return err
   end
   r.points, r.home_index = points, index
+  if job.orders then
+    r.arrival_percent, r.used = 100, 0
+    r.radius = job.orders.home_radius or r.radius
+    r.stop_radius = math.min(3, math.floor(r.radius / 2))
+  end
   send(job, index, target, false)
 end
 
 function movement.step(job)
   local r = job.route
-  local arrived, center = measure(job, r.target, r.radius)
-  local advanced = arrived > r.arrived or query.distance_squared(center, r.last_position) >= 1
+  local arrived, center, remaining = measure(job, r.target, r.radius)
+  local advanced
+  if job.orders then
+    -- Circling near a goal must not reset the stall timer indefinitely.
+    advanced = remaining <= r.remaining - 0.5
+  else
+    advanced = arrived > r.arrived or query.distance_squared(center, r.last_position) >= 1
+  end
   r.arrived = arrived
   if advanced then
-    r.last_position, r.progress_tick = center, game.tick
+    r.last_position, r.progress_tick, r.remaining = center, game.tick, remaining
   end
 
   local index, retry = r.index, false
   local stopped = not r.gathering and r.group.state == defines.group_state.finished
   local elapsed = game.tick - r.progress_tick
-  if arrived == #job.members then
+  if arrived * 100 >= #job.members * (r.arrival_percent or 100) then
     if index == #r.points then
       return "completed"
     end
