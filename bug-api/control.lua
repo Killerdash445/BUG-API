@@ -1,8 +1,21 @@
 local registry = require("registry")
 local api = require("units")
+local operations = require("operations")
 
-script.on_init(registry.init)
-script.on_configuration_changed(registry.init)
-script.on_load(registry.bind)
+local function init()
+  registry.init()
+  operations.configure()
+end
+
+script.on_init(init)
+script.on_configuration_changed(init)
+script.on_load(function()
+  registry.bind()
+  operations.bind()
+end)
+
+for name, method in pairs(operations.api) do
+  api[name] = method
+end
 
 remote.add_interface("bug-api", api)

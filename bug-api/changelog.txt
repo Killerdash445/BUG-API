@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.2.0
+Date: 2026-12-16
+  Features:
+    - Preview or reserve nearby idle bugs, or reserve an exact selection of tracked unit IDs.
+    - Queue requests by priority, pause and resume them, and inspect active or recent operations.
+    - Coordinate reservations across mods without issuing commands or changing team ownership.
+  Changes:
+    - Existing unit lookups now report reservation status. Version 0.1.0 saved IDs carry over.
+    - Expired reservations and invalid groups release their remaining units automatically.
+---------------------------------------------------------------------------------------------------
 Version: 0.1.0
 Date: 2026-12-16
   Features:

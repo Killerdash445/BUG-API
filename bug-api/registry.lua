@@ -12,7 +12,11 @@ function registry.init()
     storage.cursor = storage.cursor or 1
     storage.schema = 1
   end
-  assert(storage.schema == 1, "Unsupported Bug API save format")
+  if storage.schema == 1 then
+    storage.swarm = {serial = 0, active = {}, locks = {}, history = {}}
+    storage.schema = 2
+  end
+  assert(storage.schema == 2, "Unsupported Bug API save format")
   registry.bind()
 end
 
