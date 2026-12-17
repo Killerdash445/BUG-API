@@ -113,7 +113,7 @@ end
 
 function profiles.bind()
   local state = storage.management
-  local active = state and #state.profiles > 0
+  local active = state and state.profiles and #state.profiles > 0
   script.on_nth_tick(2, active and tick or nil)
   if active then
     for _, p in ipairs(state.profiles) do

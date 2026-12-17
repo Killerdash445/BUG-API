@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.0.2
+Date: 2026-12-17
+  Bugfixes:
+    - Rebuild unit reservations from active operations on configuration changes and preserve operation IDs across upgrades.
+    - Recover missing registry entries and maintenance cursors without resetting saved teams or profiles.
+---------------------------------------------------------------------------------------------------
 Version: 1.0.1
 Date: 2026-12-16
   Changes:

@@ -198,7 +198,7 @@ local function tick(event)
 end
 
 function operations.bind()
-  local active = storage.swarm and next(storage.swarm.active)
+  local active = storage.swarm and storage.swarm.active and next(storage.swarm.active)
   script.on_event(defines.events.on_tick, active and tick or nil)
 end
 
