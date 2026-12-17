@@ -345,12 +345,13 @@ function movement.step(job)
   local index, retry = r.index, false
   local stopped = not r.gathering and r.group.state == defines.group_state.finished
   local elapsed = game.tick - r.progress_tick
+  local regroup_range_squared = math.max(16 ^ 2, 9 * #job.members)
   if arrived * 100 >= #job.members * (r.arrival_percent or 100) then
     if index == #r.points then
       return "completed"
     end
     index = index + 1
-  elseif stopped and query.distance_squared(center, r.target) <= 16 ^ 2 then
+  elseif stopped and query.distance_squared(center, r.target) <= regroup_range_squared then
     if take_slot() then
       return regroup(job)
     end

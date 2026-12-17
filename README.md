@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Release candidate <strong>1.1.0</strong></a>
+  <a href="bug-api/info.json">Release candidate <strong>1.1.1</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -289,8 +289,9 @@ end
 | `retries` | 1 | Allow 0–3 extra movement attempts across the entire trip. |
 
 Factorio handles navigation. Bug API checks the actual members every ten ticks.
-If the group stops just short, Bug API regroups at the target. Short trips can
-go straight to regrouping. A preview checks local clearance using the largest
+If a formation stops short, Bug API can regroup at the target from up to 16 tiles
+away for small groups and up to 30 tiles away for 100 members. The requested
+arrival radius and percentage still apply. Short trips can go straight to regrouping. A preview checks local clearance using the largest
 member's collision box. Obstacles along a route and different collision masks
 can still prevent arrival.
 

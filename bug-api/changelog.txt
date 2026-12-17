@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.1.1
+Date: 2026-12-17
+  Bugfixes:
+    - Large swarms that stop short can regroup near their destination instead of exhausting retries and turning back early. The requested arrival radius and member threshold still apply.
+---------------------------------------------------------------------------------------------------
 Version: 1.1.0
 Date: 2026-12-17
   Features:
