@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Release candidate <strong>1.2.0</strong></a>
+  <a href="bug-api/info.json">Release candidate <strong>1.3.0</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -91,10 +91,10 @@ Unknown save formats and conflicting ownership stop migration to protect the ori
 Keep a backup and the matching mod versions. Check `api_version` and the methods you use
 after a configuration change. Pause dependent features if the contract is unavailable.
 
-**Release checks** · On Factorio 2.1.25, a dedicated server upgraded from 1.1.1 to
-1.2.0 with an order in progress. The swarm resumed after restart and returned home.
-One client exercised all six Bug Manager 1.6.1 orders in a 91-mod game. A separate
-load test moved 24 groups of 100 bugs while tracking 12,000 units.
+**Release checks** · A Factorio 2.1.25 dedicated server upgraded from 1.2.0 to
+1.3.0 with an active order. The group resumed and returned home. A separate
+formation test sampled real unit positions each tick across short, long and
+dispersed starts. The largest measured step was 0.333 tiles or less.
 Test your own unit types and collision rules on a copy of the save.
 
 **Integrating** · Keep the operation ID returned by a successful reservation.
@@ -230,6 +230,16 @@ deadline and higher `leave` value. The donor ends as `merged` with `merged_into`
 to the receiving ID. Edited groups resume with their exact IDs. These calls issue
 no orders and release no members into the recruitment pool.
 
+**Calling for reinforcements.** In 1.3.0, set `manual = true` with a replacement
+budget to wait for `request_reinforcements(owner, id)`. Success queues one search
+for one missing type. Check the operation's `resilience.added` for the result.
+`no_replacements` means there is no eligible vacancy or the group is returning.
+`refill_busy` means a request is pending or cooling down. A non-boolean mode
+returns `invalid_manual`. Omit manual mode for automatic searches. Set
+`visible_to` to an existing force name to require live visibility before adding
+a replacement and stop recruitment on the return leg. An unknown force returns
+`invalid_force`. Keep permissions and cooldowns in the calling mod.
+
 **Surviving losses.** By default a removed member ends the operation. Set
 `min_survivors` from 1 to the current size to continue after removals. Dropping below
 it ends the operation immediately on detection, even with replacements available.
@@ -288,6 +298,14 @@ end
 | `timeout` | Remaining reservation | Limit the trip to 1–216,000 ticks. The reservation deadline still applies. |
 | `stall_ticks` | 300 | Wait 60–3,600 ticks without progress before retrying. With fallback enabled, an early engine stop far away can trigger recovery after 30 ticks. |
 | `retries` | 1 | Allow 0–3 extra movement attempts across the entire trip. |
+
+### How swarms move
+
+Advanced orders form around the member nearest the centre. Dispersed groups
+have up to 45 ticks to close ranks before departure. Factorio moves each unit
+from its current position. `movement.center` is the last sampled mean member
+position during travel, and `forming` and `checking` indicate a muster or path check.
+A rally point is a target, separate from the current swarm position.
 
 ### How swarms handle obstacles
 
@@ -472,6 +490,10 @@ name for subsequent calls. A different surface with the old name needs its own g
 
 ## Evolution
 
+Since 1.3.0, `taper` (0–1, default 0) gradually reduces timed and pollution growth
+near the upper bound, or decay near the lower bound. Nest losses remain independent.
+Use `invalid_taper` to detect an out-of-range value.
+
 Call `set_evolution(owner, force, surface, options)` with existing names. This
 controls the actual evolution value of that pair. Assign only one evolution
 controller to a pair. An update replaces any intervening engine or script changes.
@@ -491,6 +513,12 @@ writes. Native evolution can drift between checks. Pass `false` to stop writes
 and let Factorio continue from the current value.
 
 ## Expansion
+
+Since 1.3.0, optional integer gates `min_population` and `min_pollution` (0–1,000,000)
+and `min_evolution` (0–100 percent) default to zero. Population uses the local
+limit radius and must stay below the upper limit. Pollution is sampled at the origin.
+Checks run before dispatch and settlement. Inspect `low_population`, `low_pollution`
+and `low_evolution` for unmet conditions. Invalid fields return `invalid_<field>`.
 
 Call `set_expansion(owner, force, surface, options)` to send independent groups
 from one existing nest. Provide `origin = {x = ..., y = ...}` within two tiles

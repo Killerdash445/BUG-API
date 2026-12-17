@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.3.0
+Date: 2026-12-17
+  Features:
+    - Start groups at a real member near the centre and allow scattered swarms a short time to gather before travelling on foot.
+    - Integrations can request reinforcements within an existing replacement budget and require live visibility for recruitment.
+    - Added optional growth tapering and population, pollution and evolution thresholds for expansion.
+---------------------------------------------------------------------------------------------------
 Version: 1.2.0
 Date: 2026-12-17
   Features:

@@ -9,7 +9,7 @@ local maximum = operations.limits.max_profiles
 
 local rates = {
   minimum = {0, 1, 0}, maximum = {0, 1, 1}, per_minute = {-1, 1, 0},
-  per_pollution = {-1, 1, 0}, per_nest_lost = {-1, 1, 0},
+  taper = {0, 1, 0}, per_pollution = {-1, 1, 0}, per_nest_lost = {-1, 1, 0},
 }
 
 local function evolution(profile, options)
@@ -61,6 +61,10 @@ local function update(profile, e)
   local minutes = (now - e.last) / 3600
   local pollution = e.position and profile.surface.get_pollution(e.position) or 0
   local delta = minutes * (e.per_minute + pollution * e.per_pollution)
+  if (e.taper or 0) > 0 and e.maximum > e.minimum then
+    local fraction = (e.value - e.minimum) / (e.maximum - e.minimum)
+    delta = delta * (1 - e.taper * (delta < 0 and 1 - fraction or fraction))
+  end
   local value = e.value + delta + e.losses * e.per_nest_lost
   e.value = math.max(e.minimum, math.min(e.maximum, value))
   e.last, e.losses = now, 0

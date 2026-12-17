@@ -375,6 +375,15 @@ function api.configure_swarm(owner, id, options)
   return reason and failure(reason) or response(job)
 end
 
+function api.request_reinforcements(owner, id)
+  local job, err = active(owner, id)
+  if not job then
+    return err
+  end
+  local reason = resilience.request(job)
+  return reason and failure(reason) or response(job)
+end
+
 function api.split_swarm(owner, id, selection)
   local job, err = roster(owner, id, true)
   if not job then

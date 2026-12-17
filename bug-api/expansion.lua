@@ -8,7 +8,8 @@ local ranges = {
   min_units = {1, 100, 5}, max_units = {1, 100, 10}, leave = {0, 155, 2},
   radius = {1, 128, 32}, spacing = {8, 256, 24}, timeout = {60, 216000, 3600},
   population_limit = {1, 1000000, 1000}, colony_limit = {1, 1000, 10},
-  limit_radius = {16, 512, 128}, clearance = {1, 128, 24},
+  min_population = {0, 1000000, 0}, min_pollution = {0, 1000000, 0},
+  min_evolution = {0, 100, 0}, limit_radius = {16, 512, 128}, clearance = {1, 128, 24},
 }
 local fields = {
   origin = true, sites = true, names = true, spawner = true, allow_wander = true,
@@ -70,7 +71,8 @@ function expansion.validate(p, options)
     end
     x[key] = n
   end
-  if x.min_distance > x.max_distance or x.min_units > x.max_units then
+  if x.min_population >= x.population_limit or x.min_distance > x.max_distance
+    or x.min_units > x.max_units then
     return nil, "invalid_bounds"
   end
   x.origin = query.position(options.origin)
@@ -192,10 +194,19 @@ local function check_site(p, x, site)
   } >= x.colony_limit then
     return "colony_limit"
   end
-  if s.count_entities_filtered{
+  if (x.min_evolution or 0) > 100 * p.force.get_evolution_factor(s) then
+    return "low_evolution"
+  end
+  if (x.min_pollution or 0) > 0 and s.get_pollution(x.origin) < x.min_pollution then
+    return "low_pollution"
+  end
+  local count = s.count_entities_filtered{
     force = p.force, name = x.names, position = x.origin, radius = x.limit_radius,
     limit = x.population_limit,
-  } >= x.population_limit then
+  }
+  if count < (x.min_population or 0) then
+    return "low_population"
+  elseif count >= x.population_limit then
     return "population_limit"
   end
   if s.count_entities_filtered{

@@ -5,7 +5,10 @@ local registry = require("registry")
 local swarms = require("swarms")
 local limits = recruitment.limits
 local resilience = {}
-local fields = {min_survivors = true, replacements = true, radius = true, leave = true}
+local fields = {
+  min_survivors = true, replacements = true, radius = true, leave = true,
+  manual = true, visible_to = true,
+}
 
 function resilience.configure(job, options)
   if options == false then
@@ -49,11 +52,25 @@ function resilience.configure(job, options)
     return "invalid_leave"
   end
 
+  if options.manual ~= nil and type(options.manual) ~= "boolean" then
+    return "invalid_manual"
+  end
+  if budget == 0 and (options.manual or options.visible_to) then
+    return "conflicting_options"
+  end
+  local observer
+  if options.visible_to ~= nil then
+    observer = type(options.visible_to) == "string" and game.forces[options.visible_to]
+    if not observer then
+      return "invalid_force"
+    end
+  end
   local names = {}
   for i, unit in ipairs(job.members) do
     names[i] = unit.name
   end
   job.policy = {
+    manual = options.manual, observer = observer,
     minimum = options.min_survivors, budget = budget, radius = options.radius, leave = leave,
     names = names, missing = {}, queue = {}, losses = 0, added = 0, searches = 0, target = #names,
   }
@@ -89,7 +106,9 @@ function resilience.reconcile(job)
           p.missing[name] = 0
         end
         p.missing[name] = p.missing[name] + 1
-        p.due = p.due or math.max(game.tick, p.cooldown or 0)
+        if not p.manual then
+          p.due = p.due or math.max(game.tick, p.cooldown or 0)
+        end
       end
     end
   end
@@ -105,7 +124,32 @@ function resilience.reconcile(job)
   end
 end
 
+function resilience.request(job)
+  local p = job.policy
+  if not p or not p.manual or not job.route or job.route.index == job.route.home_index
+    or p.budget <= p.added or #p.queue == 0 then
+    return "no_replacements"
+  end
+  if p.due or game.tick < (p.cooldown or 0) then
+    return "refill_busy"
+  end
+  p.due = game.tick
+end
+
+local function visible(observer, unit)
+  if not observer then
+    return true
+  end
+  local pos = unit.position
+  return observer.valid and not observer.get_surface_hidden(unit.surface)
+    and observer.is_chunk_visible(unit.surface, {math.floor(pos.x / 32), math.floor(pos.y / 32)})
+end
+
 function resilience.refill(job)
+  if job.policy.observer and job.route and job.route.index == job.route.home_index then
+    job.policy.due = nil
+    return
+  end
   local p = job.policy
   local name = table.remove(p.queue, 1)
   local prototype = prototypes.entity[name]
@@ -128,7 +172,8 @@ function resilience.refill(job)
   local added = 0
   for _, member in ipairs(selected) do
     local unit = member.unit
-    if not storage.swarm.locks[member.id] and not recruitment.member_issue(unit, spec) then
+    if not storage.swarm.locks[member.id] and visible(p.observer, unit)
+      and not recruitment.member_issue(unit, spec) then
       if job.route then
         local issue = recruitment.scope_error(spec) or movement.error(job)
         if issue then
@@ -159,7 +204,7 @@ function resilience.refill(job)
     movement.roster_changed(job)
   end
   p.due = nil
-  if #p.queue > 0 and p.added < p.budget then
+  if not p.manual and #p.queue > 0 and p.added < p.budget then
     p.due = p.cooldown
   end
 end
