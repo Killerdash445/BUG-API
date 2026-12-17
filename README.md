@@ -91,8 +91,8 @@ Unknown save formats and conflicting ownership stop migration to protect the ori
 Keep a backup and the matching mod versions. Check `api_version` and the methods you use
 after a configuration change. Pause dependent features if the contract is unavailable.
 
-**Release checks** · Bug API 1.0.2 passed dedicated server tests on Factorio 2.1.25
-with base alone and with Space Age in a modpack. During the upgrade from 1.0.1,
+**Release checks** · Bug API 1.1.0 passed dedicated server tests on Factorio 2.1.25
+with base alone and with Space Age in a modpack. During the upgrade from 1.0.2,
 a mixed swarm kept its order, resumed after a restart and returned home.
 Test your own unit types and collision rules on a copy of the save.
 
