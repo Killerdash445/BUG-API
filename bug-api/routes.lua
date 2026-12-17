@@ -115,37 +115,146 @@ local function clear(job, route, point)
   }
 end
 
+local function directions(count)
+  local result = {{x = 1, y = 0}}
+  for i = 1, count / 2 - 1 do
+    local angle = i * 2 * math.pi / count
+    local x, y = math.cos(angle), math.sin(angle)
+    result[#result + 1] = {x = x, y = y}
+    result[#result + 1] = {x = x, y = -y}
+  end
+  result[#result + 1] = {x = -1, y = 0}
+  return result
+end
+
+local inner, outer = directions(8), directions(16)
+
+local function distinct(route, point)
+  if route.target and query.distance_squared(point, route.target) < 1 then
+    return false
+  end
+  if not route.misses then
+    return true
+  end
+  for _, failed in ipairs(route.misses) do
+    if query.distance_squared(point, failed) < 1 then
+      return false
+    end
+  end
+  return true
+end
+
 local function alternative(job, route, goal, from, retry)
   local radius = route.fallback_radius
   if radius == 0 then
     return
   end
-  local dx, dy = from.x - goal.x, from.y - goal.y
-  local length = math.sqrt(dx * dx + dy * dy)
+  local x, y = from.x - goal.x, from.y - goal.y
+  local length = math.sqrt(x * x + y * y)
   if length == 0 then
-    dx, dy, length = 1, 0, 1
+    x, length = 1, 1
   end
-  local x, y = dx / length, dy / length
+  x, y = x / length, y / length
   local side = retry % 2 == 0 and 1 or -1
-  local directions = {
-    {x, y}, {-side * y, side * x}, {side * y, -side * x}, {-x, -y},
-  }
   for i = 1, radius do
     local step = retry > 0 and (radius + 1 - i) or i
-    for _, d in ipairs(directions) do
-      local p = {x = goal.x + step * d[1], y = goal.y + step * d[2]}
-      if (not route.target or query.distance_squared(p, route.target) >= 1)
-        and clear(job, route, p) then
+    for _, d in ipairs(step == radius and outer or inner) do
+      local p = {
+        x = goal.x + step * (x * d.x - side * y * d.y),
+        y = goal.y + step * (y * d.x + side * x * d.y),
+      }
+      if distinct(route, p) and clear(job, route, p) then
         return p
       end
     end
   end
 end
 
+function routes.cancel_check(route)
+  if route.probe then
+    storage.swarm.probes[route.probe] = nil
+    route.probe = nil
+  end
+  route.approach, route.candidate = nil, nil
+end
+
+function routes.path_finished(event)
+  local swarm = storage.swarm
+  local pending = swarm.probes
+  local id = pending and pending[event.id]
+  if not id then
+    return
+  end
+  pending[event.id] = nil
+  local job = swarm.active[id]
+  local route = job and job.route
+  if not route or route.probe ~= event.id then
+    return
+  end
+  route.probe = nil
+  local path = event.path
+  local candidate = route.candidate
+  route.candidate = nil
+  if event.try_again_later or (path and #path > 512) then
+    return
+  end
+  if path and #path > 0 then
+    route.approach = candidate
+    for _, node in ipairs(path) do
+      if node.needs_destroy_to_reach then
+        route.approach = nil
+        break
+      end
+    end
+  end
+  if not route.approach then
+    route.misses = route.misses or {}
+    route.misses[#route.misses + 1] = candidate
+  end
+end
+
+local function check_path(job, point)
+  local r, swarm = job.route, storage.swarm
+  if r.checked == r.index or swarm.probe_tick == game.tick then
+    return false
+  end
+  swarm.probes = swarm.probes or {}
+  if table_size(swarm.probes) >= 4 then
+    return false
+  end
+  for _, unit in ipairs(job.members) do
+    if unit.name == r.prototype and query.distance_squared(unit.position, point) <= 256 ^ 2 then
+      local prototype = unit.prototype
+      r.probe = job.spec.surface.request_path{
+        start = unit.position, goal = point, radius = 0.75, force = job.spec.force,
+        bounding_box = prototype.collision_box, collision_mask = prototype.collision_mask,
+        entity_to_ignore = unit, pathfind_flags = {cache = false, low_priority = true},
+      }
+      r.candidate, r.checked, r.probe_until = point, r.index, game.tick + 60
+      r.path_checks = (r.path_checks or 0) + 1
+      swarm.probes[r.probe], swarm.probe_tick = job.id, game.tick
+      return true
+    end
+  end
+  return false
+end
+
 function routes.target(job, route, index, retry)
   local point = route.points[index]
   if not generated(job.spec.surface, point) then
     return nil, "ungenerated_destination"
+  end
+  if retry > 0 and route.probe then
+    if game.tick < route.probe_until then
+      return nil, "checking_path"
+    end
+    routes.cancel_check(route)
+  end
+  local approach = route.approach
+  if retry > 0 and approach
+    and query.distance_squared(approach, point) <= route.fallback_radius ^ 2 + 0.000001
+    and query.distance_squared(approach, route.target) >= 1 and clear(job, route, approach) then
+    return approach
   end
   local from = job.members[1].position
   local open = clear(job, route, point) or query.distance_squared(from, point) < 0.01
@@ -154,6 +263,9 @@ function routes.target(job, route, index, retry)
   end
   local other = alternative(job, route, point, from, retry)
   if other then
+    if retry > 0 and check_path(job, other) then
+      return nil, "checking_path"
+    end
     return other
   end
   if open then

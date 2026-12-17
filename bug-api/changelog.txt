@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.2.0
+Date: 2026-12-17
+  Features:
+    - Swarms can follow longer detours around obstacles without spending a retry while they are still making progress.
+    - When fallback is allowed, look for diagonal approaches and check a nearby landing point before retrying a stalled trip. Avoid recently failed approaches.
+    - Added path_checks and path_adjustments to movement results for integrating mods.
+  Optimizations:
+    - Limit reachability checks to stalled legs with retries and an allowed fallback. Clear routes use normal Factorio movement.
+---------------------------------------------------------------------------------------------------
 Version: 1.1.1
 Date: 2026-12-17
   Bugfixes:

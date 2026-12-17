@@ -2,6 +2,7 @@ local registry = require("registry")
 local query = require("query")
 local recruitment = require("recruitment")
 local movement = require("movement")
+local routes = require("routes")
 local swarms = require("swarms")
 local resilience = require("resilience")
 local orders = require("orders")
@@ -200,6 +201,7 @@ end
 function operations.bind()
   local active = storage.swarm and storage.swarm.active and next(storage.swarm.active)
   script.on_event(defines.events.on_tick, active and tick or nil)
+  script.on_event(defines.events.on_script_path_request_finished, active and routes.path_finished)
 end
 
 function operations.configure()

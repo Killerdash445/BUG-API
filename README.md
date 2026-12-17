@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Release candidate <strong>1.1.1</strong></a>
+  <a href="bug-api/info.json">Release candidate <strong>1.2.0</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -91,9 +91,10 @@ Unknown save formats and conflicting ownership stop migration to protect the ori
 Keep a backup and the matching mod versions. Check `api_version` and the methods you use
 after a configuration change. Pause dependent features if the contract is unavailable.
 
-**Release checks** · Bug API 1.1.0 passed dedicated server tests on Factorio 2.1.25
-with base alone and with Space Age in a modpack. During the upgrade from 1.0.2,
-a mixed swarm kept its order, resumed after a restart and returned home.
+**Release checks** · On Factorio 2.1.25, a dedicated server upgraded from 1.1.1 to
+1.2.0 with an order in progress. The swarm resumed after restart and returned home.
+One client exercised all six Bug Manager 1.6.1 orders in a 91-mod game. A separate
+load test moved 24 groups of 100 bugs while tracking 12,000 units.
 Test your own unit types and collision rules on a copy of the save.
 
 **Integrating** · Keep the operation ID returned by a successful reservation.
@@ -288,17 +289,38 @@ end
 | `stall_ticks` | 300 | Wait 60–3,600 ticks without progress before retrying. With fallback enabled, an early engine stop far away can trigger recovery after 30 ticks. |
 | `retries` | 1 | Allow 0–3 extra movement attempts across the entire trip. |
 
-Factorio handles navigation. Bug API checks the actual members every ten ticks.
-If a formation stops short, Bug API can regroup at the target from up to 16 tiles
-away for small groups and up to 30 tiles away for 100 members. The requested
-arrival radius and percentage still apply. Short trips can go straight to regrouping. A preview checks local clearance using the largest
-member's collision box. Obstacles along a route and different collision masks
-can still prevent arrival.
+### How swarms handle obstacles
+
+Factorio steers the units. Bug API checks the members every ten ticks. A group
+following a detour may need to move away from its destination first. Advanced
+orders now give it time to do that while the group keeps reaching new positions.
+If Factorio is still finding a path, the API allows up to one extra stall interval.
+The travel timeout, recall timer and reservation deadline still apply.
+
+- **Exact destination** · Leave `fallback_radius` at zero to keep the goal fixed.
+  The arrival radius still applies. A preview checks clearance at the first stop,
+  using the member with the largest collision box.
+- **Flexible destination** · Set `fallback_radius` to allow other approach points.
+  The search checks eight directions on inner rings and sixteen on the outer rim.
+  If a trip stalls with retries left, the API can ask Factorio to check a nearby
+  approach before spending a retry. It skips known failed alternatives on that leg.
+- **Regrouping** · Short trips can start by regrouping at the goal. A formation
+  that stops short can regroup from 16 tiles away for small groups or up to
+  30 tiles away for 100 members. The arrival radius and percentage still apply.
+
+The extra path check is limited to one per leg for an approach within 256 tiles
+of a representative member. The API starts at most one check per tick and tracks
+up to four at once. It waits up to 60 ticks for the result. Busy or unavailable
+checks fall back to local clearance and native movement. Different collision
+masks, changing terrain and crowds can still prevent arrival.
 
 **Read the result.** Poll `get_operation` and inspect `operation.movement` for
 `waypoint`, `legs`, `arrived`, `retries` and `deadline`. Compare `requested` with
 `target` to see whether the destination changed. A fallback may shift the
 target by up to `fallback_radius` tiles. Arrival is measured from that target.
+Since 1.2.0, `path_checks` counts reachability requests and `path_adjustments`
+counts checked approaches actually used on this route. Both can be zero on a
+successful trip. Use `operation.state` to confirm completion.
 
 **Release.** Completion, cancellation or timeout disbands the API group and leaves
 survivors alive. A changed group command or extra member causes Bug API to yield
