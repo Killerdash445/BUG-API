@@ -84,6 +84,9 @@ local function check(job)
       reason = recruitment.member_error(job)
     end
   end
+  if reason == "unit_busy" or reason == "member_detached" then
+    reason = resilience.release_stragglers(job, reason)
+  end
   if reason then
     return finish(job, "failed", reason)
   end

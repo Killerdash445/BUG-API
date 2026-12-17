@@ -27,6 +27,7 @@ function api.get_capabilities()
     max_results = query.max_results,
     max_names = query.max_names,
     features = features,
+    release_stragglers = true,
     limits = operations.limits,
   }
 end

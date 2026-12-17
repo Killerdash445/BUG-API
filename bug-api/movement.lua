@@ -199,6 +199,18 @@ local function new_group(job, point)
   return group
 end
 
+function movement.add_member(job, unit)
+  local group = job.route.group
+  if not job.orders then
+    group.add_member(unit)
+    return
+  end
+  unit.commandable.set_command{
+    type = defines.command.group, group = group,
+    distraction = defines.distraction.none, use_group_distraction = false,
+  }
+end
+
 local function join(job, group, previous)
   for _, unit in ipairs(job.members) do
     if not group.valid then
@@ -217,7 +229,7 @@ local function join(job, group, previous)
         return err
       end
     end
-    group.add_member(unit)
+    movement.add_member(job, unit)
   end
   return recruitment.scope_error(job.spec) or movement.error(job)
 end

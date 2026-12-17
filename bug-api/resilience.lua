@@ -7,12 +7,12 @@ local limits = recruitment.limits
 local resilience = {}
 local fields = {
   min_survivors = true, replacements = true, radius = true, leave = true,
-  manual = true, visible_to = true,
+  manual = true, visible_to = true, release_stragglers = true,
 }
 
 function resilience.configure(job, options)
   if options == false then
-    if job.policy and job.policy.losses > 0 then
+    if job.policy and (job.policy.losses > 0 or (job.policy.detached or 0) > 0) then
       swarms.pin(job)
     end
     job.policy = nil
@@ -28,6 +28,9 @@ function resilience.configure(job, options)
     if not fields[key] then
       return "unknown_option"
     end
+  end
+  if options.release_stragglers ~= nil and type(options.release_stragglers) ~= "boolean" then
+    return "invalid_release_stragglers"
   end
   if not query.integer(options.min_survivors, 1, #job.members) then
     return "invalid_min_survivors"
@@ -71,6 +74,7 @@ function resilience.configure(job, options)
   end
   job.policy = {
     manual = options.manual, observer = observer,
+    release_stragglers = options.release_stragglers, detached = 0,
     minimum = options.min_survivors, budget = budget, radius = options.radius, leave = leave,
     names = names, missing = {}, queue = {}, losses = 0, added = 0, searches = 0, target = #names,
   }
@@ -79,11 +83,21 @@ end
 function resilience.summary(p)
   if p then
     return {
+      detached = p.detached or 0, release_stragglers = p.release_stragglers == true,
       min_survivors = p.minimum, target = p.target, losses = p.losses, added = p.added,
       remaining = p.budget - p.added, radius = p.radius, leave = p.leave,
       searches = p.searches, next_search = p.due, truncated = p.truncated,
     }
   end
+end
+
+local function minimum(job)
+  local p = job.policy
+  if p.release_stragglers and job.orders and not job.spec.ids
+    and (not job.route or job.route.depart_at) then
+    return math.max(job.spec.min_units, p.minimum)
+  end
+  return p.minimum
 end
 
 function resilience.reconcile(job)
@@ -119,8 +133,55 @@ function resilience.reconcile(job)
     members[i], ids[i], p.names[i] = nil, nil, nil
   end
   movement.roster_changed(job)
-  if n < p.minimum then
+  if n < minimum(job) then
     return "below_minimum"
+  end
+end
+
+function resilience.release_stragglers(job, reason)
+  local p = job.policy
+  if not p or not p.release_stragglers or not job.orders or job.spec.ids or job.expedition then
+    return reason
+  end
+  local route = job.route
+  if reason ~= (route and "member_detached" or "unit_busy") then
+    return reason
+  end
+  local members, ids = job.members, job.unit_ids
+  local locks, keep = storage.swarm.locks, {}
+  for i, unit in ipairs(members) do
+    if not unit.valid or locks[ids[i]] ~= job.id then
+      return reason
+    end
+    if unit.force ~= job.spec.force or unit.surface ~= job.spec.surface then
+      return "scope_changed"
+    end
+    if route then
+      local c = unit.commandable
+      keep[i] = c and c.parent_group == route.group
+    else
+      keep[i] = not recruitment.member_issue(unit, job.spec)
+    end
+  end
+  local n = 0
+  for i = 1, #members do
+    if keep[i] then
+      n = n + 1
+      members[n], ids[n], p.names[n] = members[i], ids[i], p.names[i]
+    else
+      locks[ids[i]] = nil
+      p.detached = p.detached + 1
+    end
+  end
+  for i = #members, n + 1, -1 do
+    members[i], ids[i], p.names[i] = nil, nil, nil
+  end
+  if n < minimum(job) then
+    return reason
+  end
+  if route then
+    movement.roster_changed(job)
+    return movement.error(job)
   end
 end
 
@@ -186,7 +247,7 @@ function resilience.refill(job)
       job.members[i], job.unit_ids[i], p.names[i] = unit, member.id, name
       p.added, added = p.added + 1, added + 1
       if job.route then
-        job.route.group.add_member(unit)
+        movement.add_member(job, unit)
       end
     end
   end

@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.3.1
+Date: 2026-12-17
+  Bugfixes:
+    - Keep ordered units focused while forming and regrouping near hostile units. Preserve explicit combat orders at the destination.
+    - After an unreachable approach, look for open ground on another side of the target before spending a retry. Stay inside the requested fallback radius.
+  Features:
+    - Integrations can opt into release_stragglers for area orders. Release newly busy or detached members without cancelling an otherwise viable group. Exact selections and existing integrations keep strict handling.
+    - Report detached members separately from casualties. They do not trigger replacements.
+---------------------------------------------------------------------------------------------------
 Version: 1.3.0
 Date: 2026-12-17
   Features:

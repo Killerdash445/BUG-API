@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Release candidate <strong>1.3.0</strong></a>
+  <a href="bug-api/info.json">Release candidate <strong>1.3.1</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -91,8 +91,8 @@ Unknown save formats and conflicting ownership stop migration to protect the ori
 Keep a backup and the matching mod versions. Check `api_version` and the methods you use
 after a configuration change. Pause dependent features if the contract is unavailable.
 
-**Release checks** · A Factorio 2.1.25 dedicated server upgraded from 1.2.0 to
-1.3.0 with an active order. The group resumed and returned home. A separate
+**Release checks** · A Factorio 2.1.25 dedicated server upgraded from 1.3.0 to
+1.3.1 with an active order. The group resumed and returned home. A separate
 formation test sampled real unit positions each tick across short, long and
 dispersed starts. The largest measured step was 0.333 tiles or less.
 Test your own unit types and collision rules on a copy of the save.
@@ -243,7 +243,18 @@ a replacement and stop recruitment on the return leg. An unknown force returns
 **Surviving losses.** By default a removed member ends the operation. Set
 `min_survivors` from 1 to the current size to continue after removals. Dropping below
 it ends the operation immediately on detection, even with replacements available.
-Transfers, lost control and conflicting orders still end the operation.
+Transfers and loss of group control end the operation.
+
+**Keeping a squad moving** · With Bug API 1.3.1 or later, check
+`get_capabilities().release_stragglers` before passing `release_stragglers = true`
+to `configure_swarm`. For area reservations using `issue_orders` or `schedule_orders`,
+a bug that becomes busy before launch or leaves the group is released. The API
+leaves its new orders alone. The original `min_units` applies at departure, and
+`min_survivors` and the recall threshold still apply during travel. Read
+`operation.resilience.detached` for the count. These departures do not consume
+replacements. The flag defaults to false. Exact selections, basic moves and
+expeditions keep strict handling. Non-boolean values return
+`invalid_release_stragglers`.
 
 - Omit `replacements` or use zero to continue with survivors alone. A budget of
   1–100 requires a search `radius` of 0.01–256 tiles around the survivors' centre.
@@ -307,6 +318,11 @@ from its current position. `movement.center` is the last sampled mean member
 position during travel, and `forming` and `checking` indicate a muster or path check.
 A rally point is a target, separate from the current swarm position.
 
+In 1.3.1, advanced orders keep members focused on the route while forming or
+regrouping. Nearby enemies can still damage them. Use `attack_area` at a stop
+to engage targets there. The API releases control if another script takes over
+the group.
+
 ### How swarms handle obstacles
 
 Factorio steers the units. Bug API checks the members every ten ticks. A group
@@ -322,6 +338,8 @@ The travel timeout, recall timer and reservation deadline still apply.
   The search checks eight directions on inner rings and sixteen on the outer rim.
   If a trip stalls with retries left, the API can ask Factorio to check a nearby
   approach before spending a retry. It skips known failed alternatives on that leg.
+  After a rejected approach it looks for an open approach from another angle
+  inside the same radius before falling back to the first clear candidate on the same ring.
 - **Regrouping** · Short trips can start by regrouping at the goal. A formation
   that stops short can regroup from 16 tiles away for small groups or up to
   30 tiles away for 100 members. The arrival radius and percentage still apply.

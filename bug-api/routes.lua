@@ -144,6 +144,21 @@ local function distinct(route, point)
   return true
 end
 
+local function outside_pocket(job, route, goal, point)
+  local dx, dy = point.x - goal.x, point.y - goal.y
+  local radius = route.fallback_radius
+  if query.distance_squared(route.rejected, point) < radius ^ 2 then
+    return false
+  end
+  for i = 1, 4 do
+    local offset = {x = point.x + i * dx / radius, y = point.y + i * dy / radius}
+    if not clear(job, route, offset) then
+      return false
+    end
+  end
+  return true
+end
+
 local function alternative(job, route, goal, from, retry)
   local radius = route.fallback_radius
   if radius == 0 then
@@ -156,6 +171,7 @@ local function alternative(job, route, goal, from, retry)
   end
   x, y = x / length, y / length
   local side = retry % 2 == 0 and 1 or -1
+  local backup
   for i = 1, radius do
     local step = retry > 0 and (radius + 1 - i) or i
     for _, d in ipairs(step == radius and outer or inner) do
@@ -164,8 +180,14 @@ local function alternative(job, route, goal, from, retry)
         y = goal.y + step * (y * d.x + side * x * d.y),
       }
       if distinct(route, p) and clear(job, route, p) then
-        return p
+        if not route.rejected or outside_pocket(job, route, goal, p) then
+          return p
+        end
+        backup = backup or p
       end
+    end
+    if backup then
+      return backup
     end
   end
 end
@@ -175,7 +197,7 @@ function routes.cancel_check(route)
     storage.swarm.probes[route.probe] = nil
     route.probe = nil
   end
-  route.approach, route.candidate = nil, nil
+  route.approach, route.candidate, route.rejected = nil, nil, nil
 end
 
 function routes.path_finished(event)
@@ -208,6 +230,7 @@ function routes.path_finished(event)
     end
   end
   if not route.approach then
+    route.rejected = candidate
     route.misses = route.misses or {}
     route.misses[#route.misses + 1] = candidate
   end
