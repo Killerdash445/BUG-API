@@ -43,12 +43,18 @@ end
 
 function routes.representative(members)
   local largest, size
+  local sizes = {}
   for _, unit in ipairs(members) do
-    local box = unit.prototype.collision_box
-    local a, b = box.left_top, box.right_bottom
-    local area = (b.x - a.x) * (b.y - a.y)
+    local name = unit.name
+    local area = sizes[name]
+    if not area then
+      local box = unit.prototype.collision_box
+      local a, b = box.left_top, box.right_bottom
+      area = (b.x - a.x) * (b.y - a.y)
+      sizes[name] = area
+    end
     if not size or area > size then
-      largest, size = unit.name, area
+      largest, size = name, area
     end
   end
   return largest
@@ -197,7 +203,52 @@ function routes.cancel_check(route)
     storage.swarm.probes[route.probe] = nil
     route.probe = nil
   end
+  route.bend, route.exit = nil, nil
   route.approach, route.candidate, route.rejected = nil, nil, nil
+end
+
+local function bend(job, route, path, goal)
+  local start = path[1].position
+  local dx, dy = goal.x - start.x, goal.y - start.y
+  local length = math.sqrt(dx * dx + dy * dy)
+  if length < 1 or length > 64 then
+    return
+  end
+  local peak, index = 5 * length
+  for i, node in ipairs(path) do
+    local pos = node.position
+    local offset = math.abs((pos.x - start.x) * dy - (pos.y - start.y) * dx)
+    if offset > peak then
+      index, peak = i, offset
+    end
+  end
+  if not index then
+    return
+  end
+  if peak > 32 * length then
+    return
+  end
+  local a, b = index, index
+  local function edge(node)
+    if not node then
+      return false
+    end
+    local pos = node.position
+    return math.abs((pos.x - start.x) * dy - (pos.y - start.y) * dx) >= peak - length
+  end
+  while edge(path[a - 1]) do a = a - 1 end
+  while edge(path[b + 1]) do b = b + 1 end
+  local x, y = path[a].position, path[b].position
+  local direction = ((x.x - start.x) * dy - (x.y - start.y) * dx) > 0 and 1 or -1
+  local function offset(p)
+    local q = {x = p.x + direction * dy / length, y = p.y - direction * dx / length}
+    return clear(job, route, q) and q or p
+  end
+  local entry, exit = offset(x), offset(y)
+  if query.distance_squared(entry, exit) < 4 then
+    return entry
+  end
+  return entry, exit
 end
 
 function routes.path_finished(event)
@@ -228,6 +279,9 @@ function routes.path_finished(event)
         break
       end
     end
+  end
+  if route.approach and job.orders and route.gathering then
+    route.bend, route.exit = bend(job, route, path, candidate)
   end
   if not route.approach then
     route.rejected = candidate
@@ -283,6 +337,9 @@ function routes.target(job, route, index, retry)
   local open = clear(job, route, point) or query.distance_squared(from, point) < 0.01
   if open and retry == 0 then
     return point
+  end
+  if retry > 0 and open and job.orders and route.gathering and route.center then
+    from = {x = 2 * point.x - route.center.x, y = 2 * point.y - route.center.y}
   end
   local other = alternative(job, route, point, from, retry)
   if other then

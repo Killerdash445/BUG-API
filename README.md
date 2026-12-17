@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Release candidate <strong>1.3.1</strong></a>
+  <a href="bug-api/info.json">Development build <strong>1.3.2</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -343,6 +343,12 @@ The travel timeout, recall timer and reservation deadline still apply.
 - **Regrouping** · Short trips can start by regrouping at the goal. A formation
   that stops short can regroup from 16 tiles away for small groups or up to
   30 tiles away for 100 members. The arrival radius and percentage still apply.
+
+In 1.3.2, a stalled advanced order can use up to two gathering points along a
+short detour returned by the existing path check. While `movement.detouring`
+is true, the intermediate points do not complete a stop or start its timer.
+The order still needs to meet its arrival percentage at the final approach.
+A narrow opening can still slow a large group or separate members.
 
 The extra path check is limited to one per leg for an approach within 256 tiles
 of a representative member. The API starts at most one check per tick and tracks

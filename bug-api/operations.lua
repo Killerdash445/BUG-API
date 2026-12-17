@@ -209,6 +209,7 @@ end
 
 function operations.configure()
   for _, job in pairs(storage.swarm.active) do
+    job.commandable_ids = nil
     local reason = recruitment.configuration_error(job.spec)
     if reason then
       finish(job, "failed", reason)

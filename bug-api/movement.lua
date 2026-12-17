@@ -49,8 +49,24 @@ end
 
 local function owns_members(job, members)
   local locks = storage.swarm.locks
+  local ids = job.commandable_ids
+  if not ids then
+    ids = {}
+    for _, member in ipairs(members) do
+      if not member.is_entity then
+        return false
+      end
+      local id = member.entity.unit_number
+      if locks[id] ~= job.id then
+        return false
+      end
+      ids[member.unique_id] = id
+    end
+    job.commandable_ids = ids
+    return true
+  end
   for _, member in ipairs(members) do
-    if not member.is_entity or locks[member.entity.unit_number] ~= job.id then
+    if locks[ids[member.unique_id]] ~= job.id then
       return false
     end
   end
@@ -101,6 +117,7 @@ function movement.summary(route)
     adjustments = route.adjustments, retries = route.used, commands = route.commands,
     regroups = route.regroups, gathering = route.gathering, center = route.center,
     forming = route.depart_at ~= nil, checking = route.probe ~= nil,
+    detouring = route.via ~= nil,
     path_checks = route.path_checks or 0, path_adjustments = route.path_adjustments or 0,
   }
 end
@@ -121,10 +138,11 @@ local function measure(job, target, radius)
 end
 
 function movement.roster_changed(job)
+  job.commandable_ids = nil
   local route = job.route
   if route and #job.members > 0 then
     routes.cancel_check(route)
-    route.detour = nil
+    route.detour, route.best_arrived = nil, nil
     route.prototype = routes.representative(job.members)
     route.arrived, route.last_position, route.remaining = measure(job, route.target, route.radius)
   end
@@ -132,6 +150,7 @@ end
 
 local function send(job, index, target, retry)
   local r = job.route
+  r.via, r.next_bend, r.via_until = nil, nil, nil
   if target == r.approach then
     r.path_adjustments = (r.path_adjustments or 0) + 1
   end
@@ -145,6 +164,7 @@ local function send(job, index, target, retry)
   end
   r.gathering, r.activity, r.depart_at = false, nil, nil
   r.index, r.target = index, target
+  r.best_arrived = nil
   r.commands = r.commands + 1
   if query.distance_squared(target, r.points[index]) > 0.0001 then
     r.adjustments = r.adjustments + 1
@@ -200,6 +220,7 @@ local function new_group(job, point)
 end
 
 function movement.add_member(job, unit)
+  job.commandable_ids = nil
   local group = job.route.group
   if not job.orders then
     group.add_member(unit)
@@ -284,9 +305,9 @@ function movement.start(job, route)
   end
 end
 
-local function regroup(job)
+local function regroup(job, point)
   local route = job.route
-  local group, err = new_group(job, route.target)
+  local group, err = new_group(job, point or route.target)
   if not group then
     return "failed", err
   end
@@ -381,7 +402,9 @@ local function progress(job, center, remaining, arrived)
   local r = job.route
   local closer = job.orders and remaining <= (r.remaining or remaining) - 0.5
   local moved = not job.orders and query.distance_squared(center, r.last_position) >= 1
-  if closer or moved or arrived > r.arrived then
+  local best = r.best_arrived or r.arrived
+  r.best_arrived = math.max(best, arrived)
+  if closer or moved or arrived > best then
     r.progress_tick, r.last_position, r.detour = game.tick, center, nil
     r.remaining = math.min(r.remaining or remaining, remaining)
   elseif game.tick - r.progress_tick >= r.stall_ticks
@@ -403,6 +426,23 @@ end
 
 function movement.step(job)
   local r = job.route
+  if r.via then
+    local n, center = measure(job, r.via, r.radius)
+    r.center = center
+    if n * 4 < 3 * #job.members and game.tick < r.via_until then
+      return
+    end
+    if not take_slot() then
+      return
+    end
+    r.via, r.next_bend = r.next_bend, nil
+    if not r.via then
+      r.best_arrived = nil
+      r.arrived, r.last_position, r.remaining = measure(job, r.target, r.radius)
+    end
+    r.via_until = r.via and game.tick + math.min(1800, 6 * r.stall_ticks)
+    return regroup(job, r.via)
+  end
   local arrived, center, remaining = measure(job, r.target, r.radius)
   r.center = center
   if r.depart_at then
@@ -451,6 +491,15 @@ function movement.step(job)
   end
   if not target then
     return "failed", err
+  end
+  if retry and target == r.approach and r.bend then
+    r.via, r.via_until = r.bend, game.tick + math.min(600, 2 * r.stall_ticks)
+    r.next_bend = r.exit
+    r.target, r.arrived = target, 0
+    r.adjustments = r.adjustments + 1
+    r.used, r.path_adjustments = r.used + 1, (r.path_adjustments or 0) + 1
+    routes.cancel_check(r)
+    return regroup(job, r.via)
   end
   send(job, index, target, retry)
 end

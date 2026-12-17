@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.3.2
+Date: 2026-12-17
+  Bugfixes:
+    - Stop counting the same arrivals repeatedly when bugs move in and out of a destination circle.
+    - Use bends in a checked path to guide stalled squads through local detours. Keep the original order and deadline.
+  Optimizations:
+    - Reuse commandable identifiers for ownership checks and measure each distinct prototype once per route assessment.
+  Features:
+    - Inspect movement.detouring to see when a squad is gathering along a detour.
+---------------------------------------------------------------------------------------------------
 Version: 1.3.1
 Date: 2026-12-17
   Bugfixes:
