@@ -588,6 +588,15 @@ function api.move_swarm(owner, id, options)
   return plan(owner, id, options, false)
 end
 
+function api.redirect_guard(owner, id, destination)
+  local job, err = active(owner, id)
+  if not job then
+    return err
+  end
+  local problem = orders.redirect_guard(job, destination)
+  return problem and failure(problem) or response(job)
+end
+
 function api.return_swarm(owner, id)
   local job, err = active(owner, id)
   if not job then

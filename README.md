@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Release candidate <strong>1.0.2</strong></a>
+  <a href="bug-api/info.json">Release candidate <strong>1.1.0</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -380,6 +380,18 @@ early return can also end as `completed`. Check `recall_reason` for `manual`, `t
 Scheduled departures run in start-tick then operation-ID order within the shared
 four-command budget. Progress and action timers are sampled every ten ticks.
 Busy ticks can delay transitions. Hard deadlines are checked every tick.
+
+### Moving guard points
+
+Since 1.1.0, `redirect_guard(owner, id, destination)` moves a single-step, single-cycle
+`attack_area` order while travelling or attacking. Supply `recall_after` when issuing
+the original order. The integration must check actor permissions, diplomacy,
+range and visibility before each redirect. A successful redirect restarts the leg
+and its activity duration. The original departure point, recall tick, operation ID
+and deadline stay fixed. The result contains `operation`. Failed redirects leave the
+current route in place. Handle `not_guarding`, `redirect_cooldown` (120 ticks after
+success), `invalid_destination` and the normal movement and ownership errors.
+Check `remote.interfaces["bug-api"].redirect_guard` before use on older installations.
 
 ## Team policies
 

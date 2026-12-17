@@ -185,6 +185,31 @@ local function travel(job, index, cycle)
   p.until_tick = step.travel_timeout and game.tick + step.travel_timeout
 end
 
+function orders.redirect_guard(job, destination)
+  local p = job.orders
+  if not p or not p.recall_tick or p.recall_tick <= game.tick or p.cycles ~= 1
+    or #p.steps ~= 1 or p.steps[1].action ~= "attack_area"
+    or (p.phase ~= "travelling" and p.phase ~= "attacking") then
+    return "not_guarding"
+  end
+  if p.redirected and game.tick - p.redirected < 120 then
+    return "redirect_cooldown"
+  end
+  local target = query.position(destination)
+  if not target then
+    return "invalid_destination"
+  end
+  local options = p.steps[1].route
+  local old = options.destination
+  options.destination = target
+  local reason = travel(job, 1, 1)
+  if reason then
+    options.destination = old
+    return reason
+  end
+  p.redirected = game.tick
+end
+
 function orders.depart(job)
   local p = job.orders
   if p.recall_tick and game.tick >= p.recall_tick then
