@@ -142,6 +142,7 @@ local function reinforce(first)
 end
 
 local function launch(due)
+  local budget = limits.max_scheduled_members_per_tick
   table.sort(due, function(a, b)
     if a.start ~= b.start then
       return a.start < b.start
@@ -154,10 +155,18 @@ local function launch(due)
     end
     local entry = due[i]
     local job = storage.swarm.active[entry.id]
-    if job and job.orders == entry and not check(job) then
-      local err = orders.depart(job)
-      if err and err ~= "movement_limit" then
-        finish(job, "failed", err)
+    if job and job.orders == entry then
+      if #job.members > budget then
+        break
+      end
+      budget = budget - #job.members
+      if not check(job) then
+        local err = orders.depart(job)
+        if err == "movement_limit" then
+          break
+        elseif err then
+          finish(job, "failed", err)
+        end
       end
     end
   end

@@ -445,7 +445,7 @@ to the swarm. Set `travel_timeout` to cap the approach, excluding the action.
 
 **Squad departures · experimental**
 
-Check `get_capabilities().squad_departure` before adding
+From 1.7.0, check `get_capabilities().squad_departure` before adding
 `squad = {formation = "column", preferred_size = 25, spacing = 30}` to the
 first native step. Leave it out for ordinary movement. Invalid fields, later
 steps and combinations with custom routing return `invalid_squad`.
@@ -764,7 +764,9 @@ Historical IDs refer to the former selection.
 - Check policy settings for `invalid_min_survivors`, `invalid_replacements`,
   `invalid_radius` or `invalid_leave`. Disable an existing policy for `policy_active`.
   The terminal reason `below_minimum` means too few members survived.
-- Four movement starts or route changes can run per tick across all mods. For
+- Up to four movement starts or route changes can run per tick across all mods.
+  Scheduled launches also share a 160-member budget per tick. Large orders
+  queue in order of start tick and operation ID. For
   `movement_limit` or `operation_busy`, try again on a later tick. Group event
   handlers can receive `operation_busy` while the API is changing membership.
   Automatic route changes wait for a free slot. A blocked manual recall leaves the

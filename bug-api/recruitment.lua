@@ -17,6 +17,7 @@ local limits = {
   attack_interval = 60,
   max_retries = 3,
   max_starts_per_tick = 4,
+  max_scheduled_members_per_tick = 160,
   max_replacements = 100,
   replacement_interval = 60,
   replacement_batch = 8,

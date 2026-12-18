@@ -4,6 +4,8 @@ Date: 2026-12-18
   Features:
     - Experimental squad departures for native orders. Split up to four ways, pace departures and regroup near the destination.
     - Keep one reservation, arrival threshold and cancellation for the whole operation. Report each squad's centre and count.
+  Changes:
+    - Spread large scheduled departures across ticks. Up to 160 members and four groups can start in a tick.
   Bugfixes:
     - Release reservations safely if another mod removes a unit while squads are forming.
   Compatibility:

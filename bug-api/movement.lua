@@ -236,7 +236,7 @@ function movement.prepare(job, options, measure_speed)
   return route
 end
 
-local function new_group(job, point)
+local function new_group(job, point, preparing_squads)
   job.launching = true
   local group = job.spec.surface.create_unit_group{position = point, force = job.spec.force}
   job.launching = nil
@@ -246,7 +246,7 @@ local function new_group(job, point)
     return nil, "group_unavailable"
   end
   local err = recruitment.scope_error(job.spec)
-  if not err then
+  if not err and not preparing_squads then
     if job.route then
       err = movement.error(job)
     else

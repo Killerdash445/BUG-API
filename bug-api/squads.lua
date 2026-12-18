@@ -157,7 +157,7 @@ function squads.start(job, route, center, count, create, add)
     local first = math.floor((i - 1) * #units / count) + 1
     local last = math.floor(i * #units / count)
     local anchor = units[math.floor((first + last) / 2)].pos
-    local group, err = create(job, anchor)
+    local group, err = create(job, anchor, i < count)
     if not group then
       for _, part in ipairs(parts) do
         if part.group.valid and not part.group.has_command and part.group.is_script_driven
