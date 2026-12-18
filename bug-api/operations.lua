@@ -2,6 +2,8 @@ local registry = require("registry")
 local query = require("query")
 local recruitment = require("recruitment")
 local movement = require("movement")
+local local_path = require("navigation.local-path")
+local regional = require("navigation.regional")
 local routes = require("routes")
 local swarms = require("swarms")
 local resilience = require("resilience")
@@ -45,6 +47,8 @@ end
 
 local function finish(job, state, reason)
   local swarm = storage.swarm
+  local_path.cancel(job.route)
+  regional.cancel(job.route)
   local record = snapshot(job)
   job.launching = true
   if job.expedition then
@@ -59,6 +63,7 @@ local function finish(job, state, reason)
   end
   swarm.history[#swarm.history + 1] = record
   if not next(swarm.active) then
+    swarm.corridors = nil
     operations.bind()
   end
   return {ok = true, operation = record}
@@ -159,6 +164,10 @@ local function launch(due)
 end
 
 local function tick(event)
+  regional.tick(storage.swarm)
+  if storage.swarm.local_job then
+    local_path.tick(storage.swarm)
+  end
   local phase = event.tick % limits.interval
   local waiting, first, due, starts
   for _, job in pairs(storage.swarm.active) do
@@ -208,7 +217,11 @@ function operations.bind()
 end
 
 function operations.configure()
+  storage.swarm.regional_job, storage.swarm.corridors = nil, nil
+  storage.swarm.local_job = nil
   for _, job in pairs(storage.swarm.active) do
+    local_path.cancel(job.route)
+    regional.cancel(job.route)
     job.commandable_ids = nil
     local reason = recruitment.configuration_error(job.spec)
     if reason then
@@ -334,6 +347,7 @@ function api.get_status()
   return {
     ok = true, tick = game.tick, states = states, reserved_units = locked,
     tracked_units = #storage.ids, history_size = #swarm.history,
+    cached_corridors = swarm.corridors and #swarm.corridors or 0,
   }
 end
 

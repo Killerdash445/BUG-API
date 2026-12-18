@@ -1,6 +1,7 @@
 local query = require("query")
 local routes = require("routes")
 local movement = require("movement")
+local squads = require("squads")
 local limits = require("recruitment").limits
 local orders = {}
 
@@ -11,8 +12,8 @@ local fields = {
 }
 local step_fields = {
   action = true, duration = true, attack_radius = true, arrival_percent = true,
-  travel_timeout = true, destination = true, radius = true, fallback_radius = true,
-  stall_ticks = true, retries = true,
+  travel_timeout = true, destination = true, radius = true, fallback_radius = true, squad = true,
+  stall_ticks = true, retries = true, local_path = true, navigation = true,
 }
 
 function orders.length(list, maximum)
@@ -47,6 +48,13 @@ local function ticks(value)
   return query.integer(value, 1, limits.max_ttl)
 end
 
+local travel_fields = {minimum = true, maximum = true}
+
+local function valid_travel_timeout(value)
+  return ticks(value) or (orders.valid_fields(value, travel_fields)
+    and ticks(value.minimum) and query.integer(value.maximum, value.minimum, limits.max_ttl))
+end
+
 local function parse_step(surface, entry)
   if not orders.valid_fields(entry, step_fields) then
     return nil, "invalid_step"
@@ -72,8 +80,20 @@ local function parse_step(surface, entry)
   if entry.arrival_percent ~= nil and not query.integer(entry.arrival_percent, 1, 100) then
     return nil, "invalid_arrival"
   end
-  if entry.travel_timeout ~= nil and not ticks(entry.travel_timeout) then
+  if entry.travel_timeout ~= nil and not valid_travel_timeout(entry.travel_timeout) then
     return nil, "invalid_timeout"
+  end
+  if entry.local_path ~= nil and type(entry.local_path) ~= "boolean" then
+    return nil, "invalid_step"
+  end
+  local mode = entry.navigation
+  if mode ~= nil then
+    if mode ~= "native" and mode ~= "adaptive" and mode ~= "wide" and mode ~= "regional" then
+      return nil, "invalid_navigation"
+    end
+    if entry.local_path ~= nil then
+      return nil, "conflicting_options"
+    end
   end
   local options = {
     destination = query.position(entry.destination), radius = entry.radius,
@@ -85,8 +105,9 @@ local function parse_step(surface, entry)
     return nil, reason
   end
   return {
-    action = action, route = options, duration = entry.duration,
-    attack_radius = entry.attack_radius,
+    action = action, route = options, duration = entry.duration, squad = entry.squad,
+    attack_radius = entry.attack_radius, navigation = mode,
+    local_path = mode == "adaptive" or mode == "wide" or mode == "regional" or entry.local_path,
     arrival_percent = entry.arrival_percent or 100, travel_timeout = entry.travel_timeout,
   }
 end
@@ -132,6 +153,9 @@ function orders.plan(job, options, start)
     if not step then
       return nil, reason, i
     end
+    if step.squad ~= nil and (i ~= 1 or step.local_path or not squads.validate(step.squad)) then
+      return nil, "invalid_squad", i
+    end
     steps[i] = step
   end
   local route, err = movement.prepare(job, steps[1].route)
@@ -139,6 +163,7 @@ function orders.plan(job, options, start)
     return nil, err, 1
   end
   route.deadline = deadline
+  route.squad = steps[1].squad
   return {
     steps = steps, index = 1, cycle = 1, cycles = options.cycles or 1, completed = 0,
     home_radius = options.home_radius,
@@ -157,21 +182,43 @@ function orders.summary(plan)
     phase = plan.phase, start = plan.start, started = plan.started, deadline = plan.deadline,
     step = plan.index, steps = #plan.steps, cycle = plan.cycle, cycles = plan.cycles,
     action = step.action, destination = step.route.destination,
+    adaptive_travel = type(step.travel_timeout) == "table",
+    local_path = step.local_path,
+    navigation = step.navigation or (step.local_path and "legacy" or "native"),
     arrival_percent = step.arrival_percent,
     until_tick = plan.until_tick, completed = plan.completed, recall_tick = plan.recall_tick,
     recall_below = plan.recall_below, return_home = plan.return_home == true,
     recall_reason = plan.recall_reason, on_failure = plan.on_failure,
+    failure = plan.failure,
   }
+end
+
+local function travel_deadline(plan, route, timeout)
+  if type(timeout) ~= "table" then
+    return timeout and game.tick + timeout
+  end
+  local distance = math.sqrt(query.distance_squared(route.center, route.target))
+  local speed = route.slowest_speed
+  local estimate = speed and math.ceil(1.5 * distance / speed) + 600 or timeout.maximum
+  if route.parts then
+    estimate = estimate + (#route.parts - 1) * ((route.squad.spacing or 30) + 60)
+  end
+  local duration = math.min(timeout.maximum, math.max(timeout.minimum, estimate))
+  return math.min(game.tick + duration, plan.deadline, plan.recall_tick or plan.deadline)
 end
 
 local function travel(job, index, cycle)
   local p = job.orders
   local step = p.steps[index]
-  local route, err = movement.prepare(job, step.route)
+  local adaptive = type(step.travel_timeout) == "table"
+  local route, err = movement.prepare(job, step.route, adaptive)
   if not route then
     return err
   end
   route.arrival_percent, route.deadline = step.arrival_percent, p.deadline
+  route.local_path = step.local_path
+  route.navigation = step.navigation
+  route.squad = step.squad
   if job.route then
     err = movement.redirect(job, route)
   else
@@ -182,7 +229,7 @@ local function travel(job, index, cycle)
   end
   p.started = p.started or game.tick
   p.phase, p.index, p.cycle = "travelling", index, cycle
-  p.until_tick = step.travel_timeout and game.tick + step.travel_timeout
+  p.until_tick = travel_deadline(p, route, step.travel_timeout)
 end
 
 function orders.redirect_guard(job, destination)
@@ -237,10 +284,25 @@ local function recall(job, reason)
   end
 end
 
-local function recover(job, reason)
-  if job.orders.on_failure == "return" then
-    return recall(job, reason)
+local function recover(job, reason, index, cycle)
+  local plan = job.orders
+  local failure = {
+    reason = reason, tick = game.tick, step = index or plan.index, cycle = cycle or plan.cycle,
+  }
+  if not index then
+    local r = job.route
+    failure.leg_started, failure.sampled_tick = r.leg_started, r.sampled_tick
+    failure.last_motion_tick = r.last_motion_tick
+    failure.arrived, failure.count, failure.retries = r.arrived, #job.members, r.used
   end
+  if plan.on_failure == "return" then
+    local state, problem = recall(job, reason)
+    if state or plan.phase == "returning" then
+      plan.failure = failure
+    end
+    return state, problem
+  end
+  plan.failure = failure
   return "failed", reason
 end
 
@@ -261,7 +323,7 @@ local function advance(job)
   end
   local err = travel(job, index, cycle)
   if err and err ~= "movement_limit" then
-    return recover(job, err)
+    return recover(job, err, index, cycle)
   end
 end
 

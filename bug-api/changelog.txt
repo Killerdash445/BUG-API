@@ -1,4 +1,43 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.7.0
+Date: 2026-12-18
+  Features:
+    - Experimental squad departures for native orders. Split up to four ways, pace departures and regroup near the destination.
+    - Keep one reservation, arrival threshold and cancellation for the whole operation. Report each squad's centre and count.
+  Bugfixes:
+    - Release reservations safely if another mod removes a unit while squads are forming.
+  Compatibility:
+    - Existing orders stay together. Consumers must request squad movement explicitly on the first step.
+---------------------------------------------------------------------------------------------------
+Version: 1.6.0
+Date: 2026-12-18
+  Features:
+    - Added an experimental regional navigation profile for longer crossings. Squads keep walking during the search.
+    - Recheck shared routes before reuse and look ahead for blocked passages. Report search work, route reuse and repairs.
+  Compatibility:
+    - Native navigation remains the default. Local and regional searches share a work limit across mods.
+---------------------------------------------------------------------------------------------------
+Version: 1.5.0
+Date: 2026-12-18
+  Features:
+    - Choose native, adaptive or wide navigation for individual order steps. Adaptive checks each unit type. Wide tries to leave extra turning room.
+    - Report clearance checks, blocked cells, fallback and temporary rally points. Cap search time and work across consumers.
+  Compatibility:
+    - Local navigation remains experimental and off by default. Check get_capabilities().navigation_modes for available modes. The older local_path switch remains supported.
+    - Groups with more than eight different unit types use ordinary recovery. Existing travel deadlines and arrival requirements still apply.
+---------------------------------------------------------------------------------------------------
+Version: 1.4.0
+Date: 2026-12-18
+  Features:
+    - Advanced orders can set a minimum and maximum travel time for each stop. The allowance depends on distance and the slowest unit type at departure.
+    - Report when a group last moved. Keep the failed stop, lap, arrivals and retry count available after an automatic return.
+    - Advanced orders can try a short A* detour when a squad regroups near an obstacle. The search runs in small batches and guides the squad through up to two rally points, allowing extra turning room where possible.
+    - If a squad straddles water or another obstacle, try a clear starting tile near a member. Give larger squads a short regrouping window at the last bend.
+  Compatibility:
+    - Calling get_capabilities(1) requests interface version 1. Omitting the argument still works. Unsupported versions return unsupported_api_version.
+    - Fixed travel times and existing orders keep their deadlines. Check get_capabilities().adaptive_travel before using the new option.
+    - Local detours are experimental and off by default. Check get_capabilities().local_path before enabling local_path on a step.
+---------------------------------------------------------------------------------------------------
 Version: 1.3.2
 Date: 2026-12-17
   Bugfixes:

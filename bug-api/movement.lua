@@ -1,6 +1,9 @@
 local query = require("query")
 local routes = require("routes")
+local local_path = require("navigation.local-path")
+local regional = require("navigation.regional")
 local recruitment = require("recruitment")
+local squads = require("squads")
 local limits = recruitment.limits
 local movement = {}
 
@@ -9,16 +12,17 @@ function movement.has_slot()
   return swarm.command_tick ~= game.tick or swarm.commands < limits.max_starts_per_tick
 end
 
-local function take_slot()
+local function take_slot(cost)
   local swarm = storage.swarm
+  cost = cost or 1
   if swarm.command_tick ~= game.tick then
     swarm.command_tick = game.tick
     swarm.commands = 0
   end
-  if swarm.commands >= limits.max_starts_per_tick then
+  if swarm.commands + cost > limits.max_starts_per_tick then
     return false
   end
-  swarm.commands = swarm.commands + 1
+  swarm.commands = swarm.commands + cost
   return true
 end
 
@@ -43,7 +47,7 @@ local function owns(job)
     return false
   end
   return command.type == defines.command.go_to_location and command.destination ~= nil
-    and query.distance_squared(command.destination, route.target) < 0.0001
+    and query.distance_squared(command.destination, route.guide or route.target) < 0.0001
     and command.distraction == defines.distraction.none and command.radius == route.stop_radius
 end
 
@@ -78,12 +82,18 @@ function movement.release(job)
     return
   end
   routes.cancel_check(job.route)
+  if job.route.parts then
+    return squads.release(job)
+  end
   if owns(job) and owns_members(job, job.route.group.commandable_members) then
     job.route.group.destroy()
   end
 end
 
 function movement.error(job)
+  if job.route.parts then
+    return squads.check(job)
+  end
   if not job.route.group.valid then
     return "group_lost"
   end
@@ -116,10 +126,31 @@ function movement.summary(route)
     requested = route.points[route.index], target = route.target, arrived = route.arrived,
     adjustments = route.adjustments, retries = route.used, commands = route.commands,
     regroups = route.regroups, gathering = route.gathering, center = route.center,
+    squads = squads.summary(route),
+    leg_started = route.leg_started, sampled_tick = route.sampled_tick,
+    last_motion_tick = route.last_motion_tick,
     forming = route.depart_at ~= nil, checking = route.probe ~= nil,
-    detouring = route.via ~= nil,
+    detouring = route.via ~= nil or route.guide ~= nil,
+    regional = route.regional, region_visits = route.region_visits,
+    region_checks = route.region_checks, cache_hit = route.cache_hit,
+    cache_invalidated = route.cache_invalidated, repairs = route.repairs,
+    local_path = route.local_status, local_visits = route.local_visits,
+    navigation = route.navigation, clearance_checks = route.clearance_checks,
+    blocked_cells = route.blocked_cells, clearance_fallback = route.clearance_fallback,
+    rally = route.via or route.guide,
+    next_rally = route.next_bend or (route.corridor and route.corridor[route.bend_index + 1]),
     path_checks = route.path_checks or 0, path_adjustments = route.path_adjustments or 0,
   }
+end
+
+local function sample_center(route, center, new_leg)
+  route.center, route.sampled_tick = center, game.tick
+  if new_leg then
+    route.leg_started, route.last_motion_tick = game.tick, nil
+    route.motion_anchor = center
+  elseif route.motion_anchor and query.distance_squared(center, route.motion_anchor) >= 1 then
+    route.motion_anchor, route.last_motion_tick = center, game.tick
+  end
 end
 
 local function measure(job, target, radius)
@@ -141,15 +172,24 @@ function movement.roster_changed(job)
   job.commandable_ids = nil
   local route = job.route
   if route and #job.members > 0 then
+    local_path.cancel(route)
+    regional.cancel(route)
     routes.cancel_check(route)
     route.detour, route.best_arrived = nil, nil
     route.prototype = routes.representative(job.members)
     route.arrived, route.last_position, route.remaining = measure(job, route.target, route.radius)
+    route.center, route.motion_anchor = route.last_position, route.last_position
+    route.sampled_tick = game.tick
   end
 end
 
 local function send(job, index, target, retry)
   local r = job.route
+  local_path.cancel(r)
+  regional.cancel(r)
+  r.guide = nil
+  r.local_detour = nil
+  local new_leg = index ~= r.index or (not retry and not r.center)
   r.via, r.next_bend, r.via_until = nil, nil, nil
   if target == r.approach then
     r.path_adjustments = (r.path_adjustments or 0) + 1
@@ -170,7 +210,8 @@ local function send(job, index, target, retry)
     r.adjustments = r.adjustments + 1
   end
   r.arrived, r.last_position, r.remaining = measure(job, target, r.radius)
-  r.progress_tick, r.detour, r.center = game.tick, nil, r.last_position
+  r.progress_tick, r.detour = game.tick, nil
+  sample_center(r, r.last_position, new_leg)
   r.group.set_command{
     type = defines.command.go_to_location, destination = target, radius = r.stop_radius,
     distraction = defines.distraction.none, pathfind_flags = {cache = not retry},
@@ -180,8 +221,8 @@ local function send(job, index, target, retry)
   end
 end
 
-function movement.prepare(job, options)
-  local route, err = routes.plan(job, options)
+function movement.prepare(job, options, measure_speed)
+  local route, err = routes.plan(job, options, measure_speed)
   if not route then
     return nil, err
   end
@@ -219,9 +260,20 @@ local function new_group(job, point)
   return group
 end
 
-function movement.add_member(job, unit)
+function movement.add_member(job, unit, target)
   job.commandable_ids = nil
-  local group = job.route.group
+  local group = target or job.route.group
+  if not target and job.route.parts then
+    local pos, nearest = unit.position, math.huge
+    for _, part in ipairs(job.route.parts) do
+      if part.group.valid and part.count > 0 then
+        local distance = query.distance_squared(part.group.position, pos)
+        if distance < nearest then
+          nearest, group = distance, part.group
+        end
+      end
+    end
+  end
   if not job.orders then
     group.add_member(unit)
     return
@@ -269,10 +321,20 @@ local function formation(job, center)
 end
 
 function movement.start(job, route)
-  if not take_slot() then
+  local arrived, center, remaining = measure(job, route.target, route.radius)
+  local count = 1
+  if route.squad and arrived * 100 < #job.members * route.arrival_percent
+    and query.distance_squared(center, route.target) >= 32 ^ 2 then
+    count = math.min(4, math.ceil(#job.members / route.squad.preferred_size))
+  end
+  if not take_slot(count) then
     return "movement_limit"
   end
-  local arrived, center, remaining = measure(job, route.target, route.radius)
+  if count > 1 then
+    route.arrived, route.last_position, route.remaining = arrived, center, remaining
+    sample_center(route, center, true)
+    return squads.start(job, route, center, count, new_group, movement.add_member)
+  end
   local anchor, spread = formation(job, center)
   local close = #job.members == 1 and not job.orders
     and query.distance_squared(center, route.target) <= 16 ^ 2
@@ -289,7 +351,7 @@ function movement.start(job, route)
   if problem then
     return problem
   end
-  route.center = center
+  sample_center(route, center, true)
   if not close and spread > 8 and job.orders and arrived < #job.members then
     route.depart_at = game.tick + math.min(45, math.ceil((spread - 8) * 3))
     route.arrived, route.last_position, route.remaining = arrived, center, remaining
@@ -332,7 +394,15 @@ function movement.redirect(job, route)
     return "movement_limit"
   end
   local old = job.route
+  if old.parts then
+    local err = squads.unite(job, movement.add_member)
+    if err then
+      return err
+    end
+  end
   routes.cancel_check(old)
+  local_path.cancel(old)
+  regional.cancel(old)
   route.group, route.origin = old.group, old.origin
   job.route = route
   send(job, 1, route.target, false)
@@ -344,6 +414,7 @@ function movement.activity(job, step)
   end
   local route = job.route
   route.gathering = false
+  route.guide = nil
   route.activity, route.attack_radius = step.action, step.attack_radius
   route.commands = route.commands + 1
   local command = {type = defines.command.stop, distraction = defines.distraction.none}
@@ -389,6 +460,12 @@ function movement.recall(job)
   if not target then
     return err
   end
+  if route.parts then
+    local reason = squads.unite(job, movement.add_member)
+    if reason then
+      return reason
+    end
+  end
   route.points, route.home_index = points, index
   if job.orders then
     route.arrival_percent, route.used = 100, 0
@@ -424,16 +501,65 @@ local function progress(job, center, remaining, arrived)
   end
 end
 
+local function waiting_at_bend(job, arrived)
+  local r, count = job.route, #job.members
+  if game.tick >= r.via_until then
+    return false
+  end
+  if arrived * 4 < 3 * count then
+    return true
+  end
+  if not r.local_detour or r.next_bend or count < 10 or arrived * 5 >= 4 * count
+    or (r.arrival_percent or 100) < 75 then
+    return false
+  end
+  local p = job.orders
+  local deadline = math.min(r.deadline, p.until_tick or r.deadline, p.recall_tick or r.deadline)
+  if deadline - game.tick <= r.stall_ticks then
+    return false
+  end
+  r.via_until = math.min(r.via_until, game.tick + math.min(120, r.stall_ticks))
+  return true
+end
+
+local function guide(job, center)
+  if not movement.has_slot() then
+    return true
+  end
+  local r = job.route
+  local point = regional.poll(job, center)
+  if not point then
+    return false
+  end
+  if point == "wait" then
+    return true
+  end
+  take_slot()
+  r.guide = point ~= r.target and point or nil
+  r.progress_tick, r.gathering, r.commands = game.tick, false, r.commands + 1
+  r.group.set_command{
+    type = defines.command.go_to_location, destination = point, radius = r.stop_radius,
+    distraction = defines.distraction.none, pathfind_flags = {cache = false},
+  }
+  if r.group.valid then
+    r.group.start_moving()
+  end
+  return true
+end
+
 function movement.step(job)
   local r = job.route
   if r.via then
     local n, center = measure(job, r.via, r.radius)
-    r.center = center
-    if n * 4 < 3 * #job.members and game.tick < r.via_until then
+    sample_center(r, center)
+    if waiting_at_bend(job, n) then
       return
     end
     if not take_slot() then
       return
+    end
+    if r.local_detour then
+      local_path.check_exit(job)
     end
     r.via, r.next_bend = r.next_bend, nil
     if not r.via then
@@ -444,7 +570,7 @@ function movement.step(job)
     return regroup(job, r.via)
   end
   local arrived, center, remaining = measure(job, r.target, r.radius)
-  r.center = center
+  sample_center(r, center)
   if r.depart_at then
     if arrived * 100 >= #job.members * (r.arrival_percent or 100) then
       r.depart_at = nil
@@ -457,6 +583,27 @@ function movement.step(job)
   end
   progress(job, center, remaining, arrived)
   r.arrived = arrived
+  if r.parts then
+    if squads.advance(r, take_slot) then
+      return
+    end
+    local ready = arrived * 100 >= #job.members * (r.arrival_percent or 100)
+    if not ready and game.tick - r.progress_tick < 2 * r.stall_ticks
+      and not squads.near_target(r) then
+      return
+    end
+    if not take_slot() then
+      return
+    end
+    local err = squads.unite(job, movement.add_member)
+    if err then
+      return "failed", err
+    end
+    if not ready then
+      send(job, r.index, r.target, false)
+      return
+    end
+  end
 
   local index, retry = r.index, false
   local state = r.group.state
@@ -465,13 +612,27 @@ function movement.step(job)
   local regroup_range_squared = math.max(16 ^ 2, 9 * #job.members)
   if arrived * 100 >= #job.members * (r.arrival_percent or 100) then
     routes.cancel_check(r)
+    local_path.cancel(r)
+    regional.cancel(r)
     if index == #r.points then
       return "completed"
     end
     index = index + 1
+  elseif r.navigation == "regional" and not r.home_index and r.used == 0
+    and guide(job, center) then
+    return
+  elseif r.entry then
+    if movement.has_slot() and local_path.apply(job) then
+      take_slot()
+      return regroup(job, r.via)
+    end
+    return
   elseif stopped and query.distance_squared(center, r.target) <= regroup_range_squared then
     if take_slot() then
       routes.cancel_check(r)
+      if r.local_path then
+        local_path.request(job)
+      end
       return regroup(job)
     end
     return
@@ -482,6 +643,9 @@ function movement.step(job)
       return "failed", "stalled"
     end
     retry = true
+  elseif r.local_path and r.gathering and not r.local_status then
+    local_path.request(job)
+    return
   else
     return
   end

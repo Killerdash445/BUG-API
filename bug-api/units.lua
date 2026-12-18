@@ -15,7 +15,10 @@ local function snapshot(unit)
   }
 end
 
-function api.get_capabilities()
+function api.get_capabilities(requested)
+  if requested ~= nil and requested ~= 1 then
+    return query.failure("unsupported_api_version")
+  end
   local features = {}
   for method in pairs(api) do
     features[method] = true
@@ -23,11 +26,17 @@ function api.get_capabilities()
   return {
     ok = true,
     version = script.active_mods[script.mod_name], api_version = 1,
+    supported_api_versions = {1},
     max_radius = query.max_radius,
     max_results = query.max_results,
     max_names = query.max_names,
     features = features,
     release_stragglers = true,
+    adaptive_travel = true,
+    squad_departure = true,
+    local_path = true,
+    navigation_modes = {native = true, adaptive = true, wide = true, regional = true},
+    movement_diagnostics = true,
     limits = operations.limits,
   }
 end

@@ -41,14 +41,19 @@ local function stops(surface, options)
   return points
 end
 
-function routes.representative(members)
-  local largest, size
+function routes.representative(members, measure_speed)
+  local largest, size, slowest
   local sizes = {}
   for _, unit in ipairs(members) do
     local name = unit.name
     local area = sizes[name]
     if not area then
-      local box = unit.prototype.collision_box
+      local prototype = unit.prototype
+      local box = prototype.collision_box
+      local speed = measure_speed and prototype.speed
+      if speed and speed > 0 and (not slowest or speed < slowest) then
+        slowest = speed
+      end
       local a, b = box.left_top, box.right_bottom
       area = (b.x - a.x) * (b.y - a.y)
       sizes[name] = area
@@ -57,7 +62,7 @@ function routes.representative(members)
       largest, size = name, area
     end
   end
-  return largest
+  return largest, slowest
 end
 
 function routes.validate(surface, options)
@@ -98,13 +103,13 @@ function routes.validate(surface, options)
   return route
 end
 
-function routes.plan(job, options)
+function routes.plan(job, options, measure_speed)
   local route, err = routes.validate(job.spec.surface, options)
   if not route then
     return nil, err
   end
   route.origin = job.members[1].position
-  route.prototype = routes.representative(job.members)
+  route.prototype, route.slowest_speed = routes.representative(job.members, measure_speed)
   if options.return_home then
     local points = route.points
     route.home_index = #points + 1

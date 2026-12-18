@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Development build <strong>1.3.2</strong></a>
+  <a href="bug-api/info.json">Development build <strong>1.7.0</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -73,12 +73,16 @@ end
 **Target** · Factorio 2.1, base 2.1.25 or later. Install the same Bug API version
 on the server and each client. The library adds no buttons or commands of its own.
 
-**Interface** · Call `remote.call("bug-api", "get_capabilities")` after checking
-that the interface and method exist. The first public contract uses
-`api_version = 1`. The separate `version` field identifies the installed mod build.
-Use `features[method]` to detect optional calls. Expect additional result fields
-and error codes within 1.x. Breaking changes to documented calls require a new major
-API version. Private builds before 1.0 do not advertise this contract.
+**Interface** · Check that the interface and method exist before calling
+`remote.call("bug-api", "get_capabilities", 1)`. Verify `ok` and `api_version == 1`
+on the response. The separate `version` field identifies the installed mod build.
+Use `features[method]` and the remote interface to check optional calls.
+
+Starting in 1.4.0, you can request a specific numeric contract. The only supported
+contract is **1**. Omitting the argument still selects version 1. A successful
+response includes `supported_api_versions = {1}`. Other requests return
+`unsupported_api_version`. Earlier 1.x builds ignore the argument, so always
+check the returned contract. Private builds before 1.0 do not advertise one.
 
 **Upgrading** · Back up the save, replace the old ZIP and restart with matching
 versions. Saved IDs, reservations, orders, permissions and profiles carry over.
@@ -109,7 +113,7 @@ Invalid requests return `{ok = false, error = "code"}`.
 
 | Method | Result |
 | --- | --- |
-| `get_capabilities()` | Mod version, API version, supported features, query bounds and operation limits including `limits.max_profiles`. |
+| `get_capabilities()` or `get_capabilities(1)` | Mod and contract versions, supported features, query bounds and operation limits including `limits.max_profiles`. |
 | `find_units(query)` | An array of unit snapshots in `units` and a `truncated` flag. Returned IDs become available for lookup. |
 | `count_units(query)` | A live `count`. Omit both position and radius to count across one surface. |
 | `get_unit(id)` | A fresh snapshot in `unit` for an ID returned by a search, or `unit_not_found` if unknown or removed. |
@@ -364,6 +368,19 @@ Since 1.2.0, `path_checks` counts reachability requests and `path_adjustments`
 counts checked approaches actually used on this route. Both can be zero on a
 successful trip. Use `operation.state` to confirm completion.
 
+**Movement diagnostics** · In 1.4.0, check `get_capabilities().movement_diagnostics`.
+Read these optional ticks on `operation.movement` during travel.
+
+| Field | What it measures |
+| --- | --- |
+| `leg_started` | Start of this leg, including formation. A new stop, redirect or return starts a new leg. Retries keep the original tick. |
+| `sampled_tick` | Last squad centre sample. Samples pause while the squad holds or attacks. |
+| `last_motion_tick` | Last time the sampled centre moved at least one tile from the previous movement sample. A roster change resets the measurement point. |
+
+If `leg_started` exists and `last_motion_tick` is absent, no such movement has
+been observed yet. Older in-flight saves may lack the start tick. Movement can
+include a detour or regrouping. Check arrivals separately.
+
 **Release.** Completion, cancellation or timeout disbands the API group and leaves
 survivors alive. A changed group command or extra member causes Bug API to yield
 control. Identical replacement commands cannot always be distinguished. Use
@@ -424,7 +441,128 @@ time does not guarantee destruction of every target.
 Each step accepts the movement settings `radius`, `fallback_radius`, `stall_ticks`
 and `retries` above. Use `arrival_percent` (1–100, default 100) to proceed once
 that percentage of current members arrives, rounded up. All members still belong
-to the swarm. Set `travel_timeout` to cap the approach in ticks, excluding the action.
+to the swarm. Set `travel_timeout` to cap the approach, excluding the action.
+
+**Squad departures · experimental**
+
+Check `get_capabilities().squad_departure` before adding
+`squad = {formation = "column", preferred_size = 25, spacing = 30}` to the
+first native step. Leave it out for ordinary movement. Invalid fields, later
+steps and combinations with custom routing return `invalid_squad`.
+
+- **Column** (`"column"`) sends the nearest ranks first. **Front** (`"front"`)
+  divides units across the direction of travel. These are departure groups.
+  Factorio controls the actual walking and collision avoidance.
+- `preferred_size` is an integer from 10 to 50. At least 32 tiles from the
+  target, a larger swarm splits into at most four balanced groups. A shorter
+  order or smaller swarm stays together.
+- `spacing` is 0–120 ticks, default 30. Departures share the command budget.
+  With positive spacing the next group can wait up to 60 extra ticks for
+  the one ahead to clear the start. A narrow passage may be less crowded,
+  but travel can take longer.
+- All squads share the operation, cancellation, recruitment limits and
+  arrival percentage. Replacements join the nearest active group. The swarm
+  regroups on approach, during recovery or on recall. Later steps stay together.
+- When split, `operation.movement.squads` reports `formation`, `formed`,
+  `waits` (extra spacing checks), `reunited` and `groups`. Each group has
+  a `center`, `count` and a `started` tick once dispatched. The group list
+  empties on reunion. An outside command ends the operation with
+  `control_changed` and leaves that group under its new controller.
+
+**Navigation profiles · experimental**
+
+From 1.5.0, check `get_capabilities().navigation_modes` for a table of supported
+names before setting `navigation` on a step. A preview validates the option
+without starting a search.
+
+| Step setting | Local route planning |
+| --- | --- |
+| Omitted or `navigation = "native"` | Keep standard movement and recovery. |
+| `navigation = "adaptive"` | Check generated ground against each distinct member prototype. |
+| `navigation = "wide"` | Also check the four neighbouring tiles for extra room. The search can retry with ordinary clearance within its remaining budget. |
+| `navigation = "regional"` | In 1.6.0, try longer crossings while moving. Includes adaptive recovery near the goal. |
+
+Unknown modes return `invalid_navigation`. Passing both `navigation` and
+`local_path` returns `conflicting_options`. The original boolean `local_path`
+option remains available when `get_capabilities().local_path` is true. Enabling
+it uses the largest member's collision profile and reports `legacy` in
+`orders.navigation`. Other value types return `invalid_step`.
+
+**Regional routes**
+
+Regional guidance can start when horizontal plus vertical separation is 49–256 tiles.
+Factorio continues moving the squad while the planner checks a straight route, then
+searches at eight-tile spacing and can retry at four. Every segment is checked at tile
+resolution against up to eight different unit prototypes on generated ground. The planner
+can guide a group around obstacles using up to 12 temporary turns within a 40-tile margin.
+It shares one search slot with local navigation across consumers. Each search gets up to
+12 queue removals and 80 prototype checks per tick, 384 removals overall and 128 ticks.
+
+Up to 16 corridors are kept for 1,800 ticks. Reuse requires the same owner, force,
+surface, prototype set and eight-tile start and goal cells. The planner rechecks
+the route before reuse. While moving, it samples up to eight tiles ahead and beyond
+the next turn. A blocked sample or stalled approach can trigger up to two new searches.
+Busy planners, unreachable crossings and expired budgets leave native movement available.
+Arrival still depends on terrain, group behaviour and the original order deadline.
+
+Check `movement.regional` for `searching`, `ready`, `following`, `arriving` or
+`direct`. A status of `native`, `fallback`, `blocked`, `limit`, `complex`, `changed`,
+`diverse` or `cancelled` means no regional guidance is active. Read `region_visits`,
+`region_checks`, `cache_hit`, `cache_invalidated` and `repairs` on the same record.
+`get_status().cached_corridors` reports the cache size. Configuration changes and
+the last operation ending clear the cache.
+
+**Local recovery**
+
+When a squad regroups short of its destination, it can try one local A* search
+before its first retry. The search uses a four-direction grid. If the squad centre falls on blocked
+terrain, the search tries a nearby member's clear tile. Equal-cost routes favour
+the main direction of travel. The planner smooths the path to at most two rally
+points and checks them again before use. On a straight crossing it can shift both
+points one tile away from the inside edge if all three segments remain clear.
+For groups of ten or more, adaptive and wide modes can extend the final bend
+two tiles beyond the passage when both the extension and onward route are clear.
+
+At the last bend, squads of at least 10 with an arrival target of 75% or higher
+can wait up to 120 more ticks for 80% of members to catch up after 75% arrive.
+The wait respects the stall limit and stops early near a deadline. The final
+arrival target, retries and deadlines stay unchanged. Factorio moves every unit.
+Return trips and `move_swarm` keep their usual behaviour.
+
+| `movement.local_path` | Meaning |
+| --- | --- |
+| Absent | No search started. Squads keep moving while the planner is busy. |
+| `searching` or `ready` | Checking the route or waiting to issue the detour. |
+| `used` | A rally point was issued. Check the order outcome separately. |
+| `clear` | No bend needed. |
+| `blocked`, `limit` or `complex` | No usable local detour within the search budget. Normal movement continues. |
+| `changed` or `cancelled` | Clearance changed or a pending search was discarded. |
+| `diverse` | More than eight distinct prototypes. The squad continues with ordinary recovery. |
+
+The grid extends 14 tiles beyond the endpoints. Their combined horizontal and
+vertical separation must be at most 48 tiles. One search runs at a time across
+all consumers, with at most 16 queue removals and 80 prototype checks per search
+tick. A search stops after 64 ticks or 512 queue removals. Check
+`movement.local_visits`, `clearance_checks` and `blocked_cells` separately from
+`path_checks`. A true `clearance_fallback` indicates relaxed extra clearance.
+`rally` and `next_rally` identify temporary bends while active. A route remains
+an estimate. Crowds and changing obstacles can still prevent arrival.
+
+**Travel time per stop** · An integer sets a fixed limit in ticks. Omit the field
+to rely on the plan and reservation deadlines. With Bug API 1.4.0, check
+`get_capabilities().adaptive_travel` before using a range such as
+`travel_timeout = {minimum = 7200, maximum = 18000}`. Both bounds must be integers
+from 1 to 216,000 with the minimum no greater than the maximum. Invalid values
+return `invalid_timeout` before dispatch.
+
+At each departure, the API measures the straight line from the squad centre to
+the approach point and uses the slowest positive base speed among the current
+unit types. It allows 1.5 times that journey plus 600 ticks, rounded up and
+clamped to the range. If no speed is available it uses the maximum. Retries
+share the same allowance.
+Read `orders.adaptive_travel` and `orders.until_tick` while travelling. Recall,
+plan and reservation deadlines still take priority. Budget separately for the
+return trip.
 
 | Plan option | Behaviour |
 | --- | --- |
@@ -441,6 +579,13 @@ with actual `started`, then inspect `phase`, `step`, `cycle`, `completed`, `unti
 and `deadline`. During a trip, `movement` covers the current leg. A successful
 early return can also end as `completed`. Check `recall_reason` for `manual`, `timer`,
 `losses`, `finished` or a route failure. Cancel to release immediately.
+
+For a stalled approach, travel timeout or failed transition to another stop,
+`orders.failure` records `reason`, `tick`, `step` and `cycle` before automatic recall.
+If the leg started, the record also carries the movement ticks, `retries`,
+`arrived` and `count` from that leg. The return trip has separate live movement
+data. A blocked next stop has no departure measurements. Check the operation's
+own `reason` for a later return failure, cancellation or hard deadline.
 
 Scheduled departures run in start-tick then operation-ID order within the shared
 four-command budget. Progress and action timers are sampled every ten ticks.

@@ -1,6 +1,7 @@
 local query = require("query")
 local recruitment = require("recruitment")
 local movement = require("movement")
+local squads = require("squads")
 local registry = require("registry")
 local swarms = require("swarms")
 local limits = recruitment.limits
@@ -158,7 +159,7 @@ function resilience.release_stragglers(job, reason)
     end
     if route then
       local c = unit.commandable
-      keep[i] = c and c.parent_group == route.group
+      keep[i] = c and squads.contains(route, c.parent_group)
     else
       keep[i] = not recruitment.member_issue(unit, job.spec)
     end
