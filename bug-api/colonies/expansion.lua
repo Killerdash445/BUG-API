@@ -1,6 +1,6 @@
-local query = require("query")
-local policy = require("policy")
-local movement = require("movement")
+local query = require("core.query")
+local policy = require("permissions.policy")
+local movement = require("navigation.movement")
 local expansion = {}
 
 local ranges = {

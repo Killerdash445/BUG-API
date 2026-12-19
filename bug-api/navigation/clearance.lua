@@ -1,4 +1,5 @@
 local clearance = {}
+local memory = require("intelligence.memory")
 local floor = math.floor
 
 function clearance.roster(job)
@@ -54,6 +55,10 @@ local function tile(s, x, y)
       return false
     end
     s.probes = s.probes - #s.names
+    if s.memory and memory.avoid(s, x, y) then
+      s.open[id], s.avoided = false, (s.avoided or 0) + 1
+      return false
+    end
     s.checks = s.checks + #s.names
     s.open[id] = clearance.sample(s.surface, s.names, x + 0.5, y + 0.5)
     if not s.open[id] then

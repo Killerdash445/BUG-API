@@ -1,9 +1,10 @@
-local query = require("query")
-local routes = require("routes")
+local query = require("core.query")
+local routes = require("navigation.routes")
 local local_path = require("navigation.local-path")
 local regional = require("navigation.regional")
-local recruitment = require("recruitment")
-local squads = require("squads")
+local recruitment = require("swarm.recruitment")
+local squads = require("swarm.squads")
+local tactics = require("combat.tactics")
 local limits = recruitment.limits
 local movement = {}
 
@@ -37,7 +38,9 @@ local function owns(job)
   if not command then
     return true
   end
-  if route.activity == "hold" then
+  if route.activity == "tactics" then
+    return tactics.owns(route, command)
+  elseif route.activity == "hold" then
     return command.type == defines.command.stop and command.distraction == defines.distraction.none
   elseif route.activity == "attack_area" then
     return command.type == defines.command.attack_area and command.destination ~= nil
@@ -132,6 +135,7 @@ function movement.summary(route)
     forming = route.depart_at ~= nil, checking = route.probe ~= nil,
     detouring = route.via ~= nil or route.guide ~= nil,
     regional = route.regional, region_visits = route.region_visits,
+    field_hit = route.field_hit, rejoined = route.rejoined, avoided = route.avoided,
     region_checks = route.region_checks, cache_hit = route.cache_hit,
     cache_invalidated = route.cache_invalidated, repairs = route.repairs,
     local_path = route.local_status, local_visits = route.local_visits,
@@ -203,6 +207,7 @@ local function send(job, index, target, retry)
     r.misses = nil
   end
   r.gathering, r.activity, r.depart_at = false, nil, nil
+  r.focus, r.point, r.approached = nil, nil, nil
   r.index, r.target = index, target
   r.best_arrived = nil
   r.commands = r.commands + 1
@@ -415,10 +420,15 @@ function movement.activity(job, step)
   local route = job.route
   route.gathering = false
   route.guide = nil
-  route.activity, route.attack_radius = step.action, step.attack_radius
-  route.commands = route.commands + 1
   local command = {type = defines.command.stop, distraction = defines.distraction.none}
-  if step.action == "attack_area" then
+  if step.tactics then
+    command = tactics.command(job, step)
+    if not command then return true end
+  else
+    route.activity, route.attack_radius = step.action, step.attack_radius
+  end
+  route.commands = route.commands + 1
+  if step.action == "attack_area" and not step.tactics then
     command.type = defines.command.attack_area
     command.destination = route.points[1]
     command.radius = step.attack_radius

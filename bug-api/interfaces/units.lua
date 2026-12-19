@@ -1,7 +1,7 @@
-local registry = require("registry")
-local query = require("query")
-local operations = require("operations")
-local api = {}
+local registry = require("core.registry")
+local query = require("core.query")
+local operations = require("core.operations")
+local api = {classify_unit = require("combat.creatures").classify}
 
 local function snapshot(unit)
   return {
@@ -34,6 +34,9 @@ function api.get_capabilities(requested)
     release_stragglers = true,
     adaptive_travel = true,
     squad_departure = true,
+    tactical_combat = true,
+    regional_memory = true,
+    operation_event = "bug-api-operation-changed",
     local_path = true,
     navigation_modes = {native = true, adaptive = true, wide = true, regional = true},
     movement_diagnostics = true,

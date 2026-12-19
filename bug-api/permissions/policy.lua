@@ -1,4 +1,4 @@
-local query = require("query")
+local query = require("core.query")
 local policy = {api = {}}
 local api = policy.api
 local failure = query.failure

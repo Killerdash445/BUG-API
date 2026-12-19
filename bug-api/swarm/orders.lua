@@ -1,19 +1,23 @@
-local query = require("query")
-local routes = require("routes")
-local movement = require("movement")
-local squads = require("squads")
-local limits = require("recruitment").limits
+local query = require("core.query")
+local routes = require("navigation.routes")
+local movement = require("navigation.movement")
+local squads = require("swarm.squads")
+local tactics = require("combat.tactics")
+local library = require("behaviour.library")
+local memory = require("intelligence.memory")
+local limits = require("swarm.recruitment").limits
 local orders = {}
 
 local fields = {
   steps = true, cycles = true, timeout = true, return_home = true, recall_after = true,
   home_radius = true,
   recall_below = true, on_failure = true,
+  behaviour = true, notify = true, intelligence = true,
 }
 local step_fields = {
   action = true, duration = true, attack_radius = true, arrival_percent = true,
   travel_timeout = true, destination = true, radius = true, fallback_radius = true, squad = true,
-  stall_ticks = true, retries = true, local_path = true, navigation = true,
+  stall_ticks = true, retries = true, local_path = true, navigation = true, tactics = true,
 }
 
 function orders.length(list, maximum)
@@ -70,6 +74,9 @@ local function parse_step(surface, entry)
   elseif not ticks(entry.duration) then
     return nil, "invalid_duration"
   end
+  if entry.tactics ~= nil and (action ~= "attack_area" or not tactics.valid(entry.tactics)) then
+    return nil, "invalid_tactics"
+  end
   if action == "attack_area" then
     if not query.integer(entry.attack_radius, 1, 64) then
       return nil, "invalid_attack_radius"
@@ -106,7 +113,7 @@ local function parse_step(surface, entry)
   end
   return {
     action = action, route = options, duration = entry.duration, squad = entry.squad,
-    attack_radius = entry.attack_radius, navigation = mode,
+    attack_radius = entry.attack_radius, navigation = mode, tactics = entry.tactics,
     local_path = mode == "adaptive" or mode == "wide" or mode == "regional" or entry.local_path,
     arrival_percent = entry.arrival_percent or 100, travel_timeout = entry.travel_timeout,
   }
@@ -147,9 +154,23 @@ function orders.plan(job, options, start)
   if failure ~= nil and failure ~= "fail" and failure ~= "return" then
     return nil, "invalid_on_failure"
   end
+  if options.notify ~= nil and type(options.notify) ~= "boolean" then
+    return nil, "invalid_notify"
+  end
+  local profile, err, knowledge
+  if options.behaviour ~= nil then
+    profile, err = library.resolve(job, options.behaviour)
+    if not profile then return nil, err end
+  end
+  if options.intelligence ~= nil then
+    knowledge = memory.prepare(job, options.intelligence)
+    if not knowledge then return nil, "invalid_intelligence" end
+  end
   local steps = {}
   for i = 1, count do
-    local step, reason = parse_step(job.spec.surface, options.steps[i])
+    local entry = options.steps[i]
+    if profile then entry = library.apply(profile, entry, i) end
+    local step, reason = parse_step(job.spec.surface, entry)
     if not step then
       return nil, reason, i
     end
@@ -167,6 +188,7 @@ function orders.plan(job, options, start)
   return {
     steps = steps, index = 1, cycle = 1, cycles = options.cycles or 1, completed = 0,
     home_radius = options.home_radius,
+    behaviour = options.behaviour, notify = options.notify, memory = knowledge,
     phase = "scheduled", start = start, deadline = deadline, return_home = options.return_home,
     recall_tick = after and start + after, recall_below = below, on_failure = failure or "fail",
   }, route
@@ -179,6 +201,7 @@ function orders.summary(plan)
   local step = plan.steps[plan.index]
   return {
     home_radius = plan.home_radius,
+    behaviour = plan.behaviour, intelligence = memory.summary(plan.memory),
     phase = plan.phase, start = plan.start, started = plan.started, deadline = plan.deadline,
     step = plan.index, steps = #plan.steps, cycle = plan.cycle, cycles = plan.cycles,
     action = step.action, destination = step.route.destination,
@@ -189,7 +212,7 @@ function orders.summary(plan)
     until_tick = plan.until_tick, completed = plan.completed, recall_tick = plan.recall_tick,
     recall_below = plan.recall_below, return_home = plan.return_home == true,
     recall_reason = plan.recall_reason, on_failure = plan.on_failure,
-    failure = plan.failure,
+    failure = plan.failure, combat = plan.combat,
   }
 end
 
@@ -228,6 +251,7 @@ local function travel(job, index, cycle)
     return err
   end
   p.started = p.started or game.tick
+  p.combat = nil
   p.phase, p.index, p.cycle = "travelling", index, cycle
   p.until_tick = travel_deadline(p, route, step.travel_timeout)
 end
@@ -285,6 +309,7 @@ local function recall(job, reason)
 end
 
 local function recover(job, reason, index, cycle)
+  if not index then memory.record(job, "blocked") end
   local plan = job.orders
   local failure = {
     reason = reason, tick = game.tick, step = index or plan.index, cycle = cycle or plan.cycle,
@@ -336,7 +361,9 @@ function orders.step(job)
   if not p or p.phase == "returning" then
     return movement.step(job)
   end
-  if p.recall_tick and game.tick >= p.recall_tick then
+  if p.combat and p.combat.decision == "withdraw" then
+    return recall(job, "risk")
+  elseif p.recall_tick and game.tick >= p.recall_tick then
     return recall(job, "timer")
   elseif p.recall_below and #job.members < p.recall_below then
     return recall(job, "losses")
@@ -355,6 +382,7 @@ function orders.step(job)
     elseif state ~= "completed" then
       return state, reason
     end
+    memory.record(job, "arrived")
     if step.action ~= "move" then
       if movement.activity(job, step) then
         p.phase = step.action == "hold" and "holding" or "attacking"
@@ -363,7 +391,9 @@ function orders.step(job)
       return
     end
   elseif game.tick < p.until_tick then
-    if p.phase == "attacking" and game.tick - p.last_command >= limits.attack_interval
+    if step.tactics then
+      if tactics.due(job, step) then movement.activity(job, step) end
+    elseif p.phase == "attacking" and game.tick - p.last_command >= limits.attack_interval
       and job.route.group.state == defines.group_state.finished
       and movement.activity(job, step) then
       p.last_command = game.tick

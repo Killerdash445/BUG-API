@@ -1,7 +1,7 @@
-local query = require("query")
-local recruitment = require("recruitment")
+local query = require("core.query")
+local recruitment = require("swarm.recruitment")
 local limits = recruitment.limits
-local policy = require("policy")
+local policy = require("permissions.policy")
 local swarms = {}
 
 function swarms.center(job)

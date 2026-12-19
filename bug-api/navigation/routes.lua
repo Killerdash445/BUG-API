@@ -1,5 +1,5 @@
-local query = require("query")
-local limits = require("recruitment").limits
+local query = require("core.query")
+local limits = require("swarm.recruitment").limits
 local routes = {}
 
 local defaults = {radius = 5, fallback_radius = 0, retries = 1, stall_ticks = 300}

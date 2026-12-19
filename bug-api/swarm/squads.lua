@@ -1,5 +1,6 @@
-local query = require("query")
-local recruitment = require("recruitment")
+local query = require("core.query")
+local recruitment = require("swarm.recruitment")
+local creatures = require("combat.creatures")
 local squads = {}
 local settings = {formation = true, preferred_size = true, spacing = true}
 
@@ -17,20 +18,37 @@ function squads.validate(options)
     and (options.spacing == nil or query.integer(options.spacing, 0, 120))
 end
 
+local ranks = {
+  scout = 1, tank = 2, frontline = 3, siege = 4, guard = 5, flanker = 6,
+  commander = 7, ranged = 8, support = 9, reserve = 10,
+}
+
+local function lead(a, b)
+  if a.rank ~= b.rank then return a.rank < b.rank end
+  return recruitment.nearest(a, b)
+end
+
 local function partition(job, origin, target, config)
   local dx, dy = target.x - origin.x, target.y - origin.y
   if config.formation == "front" then
     dx, dy = -dy, dx
   end
-  local units = {}
+  local units, roles = {}, {}
+  local tactics = job.orders and job.orders.steps[1].tactics
   for i, unit in ipairs(job.members) do
     local pos = unit.position
     units[i] = {
       unit = unit, pos = pos, id = job.unit_ids[i],
       distance = -(pos.x * dx + pos.y * dy),
     }
+    if tactics then
+      local name = unit.name
+      roles[name] = roles[name] or (tactics.roles and tactics.roles[name])
+        or creatures.read(unit.prototype).role
+      units[i].rank = ranks[roles[name]]
+    end
   end
-  table.sort(units, recruitment.nearest)
+  table.sort(units, tactics and lead or recruitment.nearest)
   return units
 end
 

@@ -1,15 +1,17 @@
-local registry = require("registry")
-local query = require("query")
-local recruitment = require("recruitment")
-local movement = require("movement")
+local registry = require("core.registry")
+local query = require("core.query")
+local recruitment = require("swarm.recruitment")
+local movement = require("navigation.movement")
 local local_path = require("navigation.local-path")
 local regional = require("navigation.regional")
-local routes = require("routes")
-local swarms = require("swarms")
-local resilience = require("resilience")
-local orders = require("orders")
-local policy = require("policy")
-local expansion = require("expansion")
+local routes = require("navigation.routes")
+local swarms = require("swarm.swarms")
+local resilience = require("swarm.resilience")
+local orders = require("swarm.orders")
+local events = require("behaviour.events")
+local scheduler = require("core.scheduler")
+local policy = require("permissions.policy")
+local expansion = require("colonies.expansion")
 local limits = recruitment.limits
 local api = {}
 local operations = {api = api, limits = limits}
@@ -58,6 +60,7 @@ local function finish(job, state, reason)
   movement.release(job)
   unlock(job)
   swarm.active[job.id] = nil
+  events.send(job, state, reason)
   if #swarm.history == limits.history then
     table.remove(swarm.history, 1)
   end
@@ -108,115 +111,8 @@ local function claim(job, selected, truncated)
   job.truncated = truncated
 end
 
-local function earlier(a, b)
-  if a.last_attempt ~= b.last_attempt then
-    return a.last_attempt < b.last_attempt
-  end
-  if a.spec.priority ~= b.spec.priority then
-    return a.spec.priority > b.spec.priority
-  end
-  return a.id < b.id
-end
-
-local function attempt(job)
-  local selected, _, truncated, err = recruitment.available(job.spec, true)
-  job.last_attempt = game.tick
-  job.truncated = truncated
-  if err then
-    finish(job, "failed", err)
-  elseif #selected > 0 then
-    claim(job, selected, truncated)
-  end
-end
-
-local function reinforce(first)
-  if storage.swarm.active[first.id] and first.policy and first.policy.due
-    and first.policy.due <= game.tick and not check(first) then
-    first.launching = true
-    local reason = resilience.refill(first)
-    first.launching = nil
-    if reason then
-      finish(first, "failed", reason)
-    end
-  end
-end
-
-local function launch(due)
-  local budget = limits.max_scheduled_members_per_tick
-  table.sort(due, function(a, b)
-    if a.start ~= b.start then
-      return a.start < b.start
-    end
-    return a.id < b.id
-  end)
-  for i = 1, math.min(#due, limits.max_starts_per_tick) do
-    if not movement.has_slot() then
-      break
-    end
-    local entry = due[i]
-    local job = storage.swarm.active[entry.id]
-    if job and job.orders == entry then
-      if #job.members > budget then
-        break
-      end
-      budget = budget - #job.members
-      if not check(job) then
-        local err = orders.depart(job)
-        if err == "movement_limit" then
-          break
-        elseif err then
-          finish(job, "failed", err)
-        end
-      end
-    end
-  end
-end
-
 local function tick(event)
-  regional.tick(storage.swarm)
-  if storage.swarm.local_job then
-    local_path.tick(storage.swarm)
-  end
-  local phase = event.tick % limits.interval
-  local waiting, first, due, starts
-  for _, job in pairs(storage.swarm.active) do
-    if expired(job) then
-      finish(job, "expired", "timeout")
-    elseif job.state == "scheduled" and job.orders.start <= event.tick then
-      starts = starts or {}
-      starts[#starts + 1] = job.orders
-    elseif job.state == "queued" and phase == 0 then
-      waiting = waiting or {}
-      waiting[#waiting + 1] = job
-    elseif job.id % limits.interval == phase then
-      if not check(job) and job.route then
-        local state, reason = orders.step(job)
-        if state then
-          finish(job, state, reason)
-        end
-      end
-    end
-    local time = job.policy and job.policy.due
-    if time and time <= event.tick and storage.swarm.active[job.id]
-      and (not first or time < due or (time == due and job.id < first.id)) then
-      first, due = job, time
-    end
-  end
-  if starts then
-    launch(starts)
-  end
-  if waiting then
-    table.sort(waiting, earlier)
-    for i = 1, math.min(#waiting, limits.queue_budget) do
-      local job = waiting[i]
-      if storage.swarm.active[job.id] and job.state == "queued" and not check(job) then
-        attempt(job)
-      end
-    end
-  end
-  if first then
-    reinforce(first)
-  end
+  scheduler.run(event, expired, check, claim, finish)
 end
 
 function operations.bind()
@@ -231,6 +127,7 @@ function operations.configure()
   for _, job in pairs(storage.swarm.active) do
     local_path.cancel(job.route)
     regional.cancel(job.route)
+    if job.route then job.route.composition = nil end
     job.commandable_ids = nil
     local reason = recruitment.configuration_error(job.spec)
     if reason then
@@ -343,21 +240,6 @@ function api.list_operations(owner)
     return a.id < b.id
   end)
   return {ok = true, operations = result}
-end
-
-function api.get_status()
-  local swarm = storage.swarm
-  local states = {reserved = 0, queued = 0, suspended = 0, scheduled = 0, moving = 0}
-  local locked = 0
-  for _, job in pairs(swarm.active) do
-    states[job.state] = states[job.state] + 1
-    locked = locked + #job.unit_ids
-  end
-  return {
-    ok = true, tick = game.tick, states = states, reserved_units = locked,
-    tracked_units = #storage.ids, history_size = #swarm.history,
-    cached_corridors = swarm.corridors and #swarm.corridors or 0,
-  }
 end
 
 local function active(owner, id)
@@ -525,6 +407,7 @@ local function schedule(plan)
   local job = storage.swarm.active[plan.id]
   policy.charge(job.spec, plan.start)
   job.orders, job.state = plan, "scheduled"
+  events.send(job)
   return snapshot(job)
 end
 
@@ -581,6 +464,7 @@ function api.withdraw_orders(owner, id)
   if job.state ~= "scheduled" then
     return failure("not_scheduled")
   end
+  events.send(job, "withdrawn")
   job.orders, job.state = nil, "reserved"
   return response(job)
 end

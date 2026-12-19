@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Development build <strong>1.7.0</strong></a>
+  <a href="bug-api/info.json">Release candidate <strong>2.0.0</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -95,11 +95,14 @@ Unknown save formats and conflicting ownership stop migration to protect the ori
 Keep a backup and the matching mod versions. Check `api_version` and the methods you use
 after a configuration change. Pause dependent features if the contract is unavailable.
 
-**Release checks** · A Factorio 2.1.25 dedicated server upgraded from 1.3.0 to
-1.3.1 with an active order. The group resumed and returned home. A separate
-formation test sampled real unit positions each tick across short, long and
-dispersed starts. The largest measured step was 0.333 tiles or less.
-Test your own unit types and collision rules on a copy of the save.
+**2.0.0 release candidate** · The packaged library passed 44 scenarios on
+Factorio 2.1.25 and upgrade checks from 21 archived versions. Restoring the
+original saves with their matching 1.3.1 and 1.9.0 builds also passed. Test
+your own unit types, collision rules and player permissions on a copy first.
+
+Use the documented remote interface. Internal Lua modules moved in 2.0.0.
+If an integration imports private files directly, replace those imports before
+upgrading. Restore the original save and mod versions together for rollback.
 
 **Integrating** · Keep the operation ID returned by a successful reservation.
 Use `preview_orders` before dispatch and `get_operation` to check the outcome.
@@ -107,6 +110,31 @@ Release unused reservations with `cancel_operation`. A successful scheduling
 response confirms acceptance. Check the final state for completion.
 
 ## Unit queries
+
+`classify_unit(name, overrides?)` reads one unit prototype. The response includes
+`name`, base `health`, `speed`, `weapon` type when present, `minimum` and `range` in tiles.
+An unarmed unit defaults to reserve. Range over three tiles suggests ranged, otherwise
+frontline. Target masks supply biological and mechanical tags where available.
+Movement uses flight and ground tags, then ground collision layers as a hint.
+
+Override labels for this call only. No unit is recruited or modified. Size uses
+the longest collision box side with thresholds of 0.5, 1 and 2 tiles. Any positive
+resistance suggests armour, with 50% or more in a damage type classed as resistant.
+Behaviour and intelligence are hints. An armed creature defaults to aggressive.
+
+| Field | Accepted values |
+| --- | --- |
+| `role` | frontline, ranged, tank, flanker, scout, guard, siege, reserve, support, commander |
+| `kind` | biological, mechanical, hybrid, unknown |
+| `movement` | flying, ground, amphibious, special, unknown |
+| `species` | 1–64 letters, digits, dots, underscores or hyphens. Defaults to prototype name. |
+| `size` | small, medium, large, massive |
+| `defence` | light, armoured, resistant |
+| `intelligence` | instinctive, coordinated, tactical |
+| `behaviour` | passive, territorial, aggressive, protective |
+
+An unknown name or non-unit returns `invalid_unit`. Unrecognised labels and
+other fields return `invalid_classification`. Check `features.classify_unit` first.
 
 Call `remote.call("bug-api", method, ...)`. Success returns a table with `ok = true`.
 Invalid requests return `{ok = false, error = "code"}`.
@@ -259,6 +287,11 @@ leaves its new orders alone. The original `min_units` applies at departure, and
 replacements. The flag defaults to false. Exact selections, basic moves and
 expeditions keep strict handling. Non-boolean values return
 `invalid_release_stragglers`.
+
+Recruit away from active combat when queuing several departures. A native
+attack distraction can claim a waiting unit even with wanderers enabled.
+Use the operation outcome and detached count to check delivery. Damage to a
+target can also come from a unit acting independently.
 
 - Omit `replacements` or use zero to continue with survivors alone. A budget of
   1–100 requires a search `radius` of 0.01–256 tiles around the survivors' centre.
@@ -591,6 +624,37 @@ Scheduled departures run in start-tick then operation-ID order within the shared
 four-command budget. Progress and action timers are sampled every ten ticks.
 Busy ticks can delay transitions. Hard deadlines are checked every tick.
 
+### Tactical combat
+
+From 1.8.0, check `get_capabilities(1).tactical_combat` before including a
+`tactics` table on an `attack_area` step. Omit the table to keep native area
+attacks. For example, `tactics = {mission = "defend", personality = "protective"}`
+keeps intercepts close to the guard point. Normal attack permission is required.
+
+| Option | Effect |
+| --- | --- |
+| `mission` | Required. `attack` favours turrets and nests. `defend` favours approaching units. `escort` favours nearby threats and ignores spawners by default. Move the escort point with `redirect_guard`. |
+| `personality` | `balanced` by default. Aggressive favours priority over distance. Cautious and defensive withdraw earlier. Protective and territorial limit pursuit. Coordinated tries a flank. Guerrilla also withdraws after 300 ticks on site. Overwhelming requires local strength. Use lowercase names. |
+| `risk` | 1–20 threat points per surviving member before recall, or 0 to disable threat recall. A unit scores 1, a turret scores 4 if active and 1 otherwise. This estimates danger without checking ammunition. |
+| `priorities` | Override weights for `turret`, `unit`, `spawner` or `production` from 0 (ignore) to 100. Production targets include furnaces, drills and assemblers on Attack only. |
+| `roles` | Up to 16 unit prototype names mapped to role strings. Scouts and tanks depart first in split formations, support and reserve last. Flankers request a side approach. A ranged majority tries to maintain firing distance. Roles never grant abilities. |
+| `flank` | Set true to request a side approach when space allows. |
+| `breach` | Set true on Attack only to permit targeting a hostile wall on the line to a selected enemy. Off by default. |
+
+Only managed groups on site evaluate targets. Each pass considers up to 48 hostile
+candidates inside the mission radius and within 24 tiles of the group centre.
+New decisions normally take place every 60 ticks. Checks for lost targets run
+on the operation schedule. Either force's friendship or ceasefire disqualifies
+the target. Neutral entities are excluded. A role or position is a group-level
+preference. Wall checks estimate cover, and physical pathing and projectiles
+remain under Factorio's control. After release, vanilla AI and diplomacy apply.
+Set mutual friendship for lasting peace.
+
+Read `operation.orders.combat` for the latest mission, personality, role counts,
+threat, target category, decision, tick and number of choices. A risk withdrawal
+sets `recall_reason` to `risk`. Invalid combinations return `invalid_tactics`
+before scheduling. No external combat mod is required.
+
 ### Moving guard points
 
 Since 1.1.0, `redirect_guard(owner, id, destination)` moves a single-step, single-cycle
@@ -602,6 +666,59 @@ and deadline stay fixed. The result contains `operation`. Failed redirects leave
 current route in place. Handle `not_guarding`, `redirect_cooldown` (120 ticks after
 success), `invalid_destination` and the normal movement and ownership errors.
 Check `remote.interfaces["bug-api"].redirect_guard` before use on older installations.
+
+## Developer profiles and events
+
+From 1.9.0, use your mod name as `owner`. Check `get_capabilities(1).features`
+before calling a new method. Register once during initialisation or configuration
+changes. Each owner has up to 32 species and 32 behaviours. Use 1–64 letters,
+digits, dots, underscores or hyphens for each name. Pass `false` as the final
+registration argument to remove an entry. Removing the owner clears its catalog.
+
+- `register_species(owner, name, members)` maps 1–16 unit prototype names to
+  classification overrides. For example, use `{["small-biter"] = {role = "guard"}}`.
+  The registration name supplies the species. `get_species(owner, name)` returns
+  `members` with the current prototype data and overrides.
+- `register_behaviour(owner, name, profile)` accepts a nonempty selection of
+  `navigation`, `retries`, first-step `squad`, attack-step `tactics` and a
+  registered `species` name. `get_behaviour(owner, name)` returns `profile`.
+  Set `behaviour` on the order plan. Each explicit step setting replaces the
+  corresponding default. The species restricts membership at planning time and
+  supplies default tactical roles. Existing plans keep their resolved settings.
+- Possible errors include `invalid_owner`, `invalid_name`, `catalog_limit`,
+  `invalid_species`, `unknown_species`, `species_unavailable`, `species_mismatch`,
+  `invalid_behaviour`, `unknown_behaviour` and `behaviour_unavailable`.
+
+Set `notify = true` on a plan to receive the public `bug-api-operation-changed`
+event via `script.on_event`. Filter by `owner` and `id`. The event also carries
+`changed` (tick), `phase`, `step`, `cycle` and an optional final `reason`.
+Events report scheduling, withdrawal, observed phase changes and final states.
+Several transitions can occur between checks. Read `get_operation` for current
+state. Up to 16 notifications dispatch every three ticks. A full 256-entry queue
+drops new entries. Inspect `pending_notifications` and `missed_notifications`
+in `get_status()`. Non-boolean values return `invalid_notify`.
+
+### Regional memory
+
+Check `regional_memory` and opt in per order with `intelligence = {scope = "team"}`.
+Use `squad` for that operation alone, `colony` with a named `colony`, or
+`allies` with the other force's name in `ally`. Both sides must select the
+same pair and maintain mutual friendship. The owner, surface and optional
+`visible_to` force separate channels. If specified, that force must have the
+chunk charted. Hidden surfaces are excluded. Invalid options return
+`invalid_intelligence`. Regions store observed activity for 1,800 ticks with
+linear decay and a global cap of 256 chunks. Expired records are ignored
+immediately and swept in batches. See `orders.intelligence` for scope, samples
+and reads, and `get_status().memory_regions` for allocated records.
+
+Regional routes with memory enabled can reuse directions from a nearby path
+to the same destination. The planner tests every segment again. It can keep
+a clear suffix when a crossing changes. `movement.field_hit` identifies a
+shared route and `rejoined` identifies a successful repair. The planner
+tries to avoid intermediate chunks with recent combat losses, observed threats,
+failed approaches or congestion. Successful arrivals and friendly presence
+reduce that penalty. `avoided` counts skipped samples. Native movement remains
+available if the planner cannot find an alternative within its budget.
 
 ## Team policies
 
@@ -727,6 +844,16 @@ its team policy. Existing nests stay in the world.
 Up to 30 force/surface pairs share a round-robin schedule. One pair is checked
 every two ticks while profiles exist. Intervals can run up to one rotation late.
 No profiles are installed automatically.
+
+## Integration diagnostics
+
+Use `get_diagnostics(owner)` for a snapshot of your integration. The supplied
+mod name must be active or the call returns `invalid_owner`. Results include
+`tick`, `active`, `members`, `waiting` (queued or scheduled), `detached`,
+`searches`, `cache_hits`, `repairs`, `rejoined`, `avoided` and the number of
+registered `species` and `behaviours`. Movement counters cover current legs
+only. The call does not check or change orders. Use `get_status()` for shared
+totals. Keep polling infrequent and use events for mission transitions.
 
 ## Operation lifecycle
 

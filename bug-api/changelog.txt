@@ -1,4 +1,29 @@
 ---------------------------------------------------------------------------------------------------
+Version: 2.0.0
+Date: 2026-12-19
+  Features:
+    - Inspect current reservations, scheduler demand, regional route decisions and registered profiles for one integration with get_diagnostics.
+  Compatibility:
+    - Reorganised internal modules. The public bug-api remote interface keeps contract 1. Existing movement choices, orders and colony profiles carry forward.
+---------------------------------------------------------------------------------------------------
+Version: 1.9.0
+Date: 2026-12-19
+  Features:
+    - Register species and reusable order behaviours per developer mod.
+    - Subscribe to deferred order updates and inspect the notification backlog.
+    - Opt into expiring regional observations scoped to an operation, colony, team or allied pair.
+    - Share validated directions near a route and reconnect to clear sections after terrain changes.
+  Compatibility:
+    - Existing plans and clients keep the version 1 contract. All new order options default to off.
+---------------------------------------------------------------------------------------------------
+Version: 1.8.0
+Date: 2026-12-19
+  Features:
+    - Inspect a unit prototype's movement, weapon range, health and combat role. Classification overrides apply only to the request.
+    - Opt into mission-specific targeting, risk-based recall and position changes on attack steps. Inspect recent decisions in the operation report.
+  Compatibility:
+    - Existing orders retain native area attacks. Tactical orders use local targets, respect bilateral diplomacy and require separate permission to target obstructing hostile walls.
+---------------------------------------------------------------------------------------------------
 Version: 1.7.0
 Date: 2026-12-18
   Features:

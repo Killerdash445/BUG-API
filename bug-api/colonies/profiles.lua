@@ -1,7 +1,7 @@
-local query = require("query")
-local policy = require("policy")
-local expansion = require("expansion")
-local operations = require("operations")
+local query = require("core.query")
+local policy = require("permissions.policy")
+local expansion = require("colonies.expansion")
+local operations = require("core.operations")
 local profiles = {api = {}}
 local api = profiles.api
 local failure = query.failure

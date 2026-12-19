@@ -1,6 +1,8 @@
 local grid = require("navigation.grid")
+local field = require("navigation.field")
+local memory = require("intelligence.memory")
 local clearance = require("navigation.clearance")
-local distance = require("query").distance_squared
+local distance = require("core.query").distance_squared
 local regional = {}
 local abs, floor, max, min = math.abs, math.floor, math.max, math.min
 local cell, point, visible = grid.cell, grid.point, grid.visible
@@ -9,10 +11,12 @@ local margin, maximum = 40, 256
 local function key(job, names, x, y, gx, gy)
   table.sort(names)
   local spec = job.spec
-  return table.concat({
+  local intel = job.orders and job.orders.memory
+  local destination = table.concat({
     spec.owner, spec.force.index, spec.surface.index, table.concat(names, "\0"),
-    floor(x / 8), floor(y / 8), floor(gx / 8), floor(gy / 8),
+    floor(gx / 8), floor(gy / 8), intel and intel.channel or "",
   }, "\0")
+  return destination .. "\0" .. floor(x / 8) .. ":" .. floor(y / 8), destination
 end
 
 local function forget(id)
@@ -31,7 +35,10 @@ local function remember(s, points)
   if #cache >= 16 then
     table.remove(cache, 1)
   end
-  cache[#cache + 1] = {key = s.key, points = points, expires = game.tick + 1800}
+  cache[#cache + 1] = {
+    key = s.key, points = points, expires = game.tick + 1800,
+    destination = s.memory and s.destination, directions = s.memory and field.build(s, points),
+  }
   storage.swarm.corridors = cache
 end
 
@@ -57,14 +64,23 @@ local function start(job, center, r)
     left = min(x, gx) - margin, right = max(x, gx) + margin,
     top = min(y, gy) - margin, bottom = max(y, gy) + margin,
     width = abs(gx - x) + 2 * margin + 1, open = {}, checks = 0, blocked = 0,
-    key = key(job, names, x, y, gx, gy), visits = 0, age = 0,
+    memory = job.orders and job.orders.memory, visits = 0, age = 0,
+    origin_x = floor(x / 32), origin_y = floor(y / 32),
   }
+  s.key, s.destination = key(job, names, x, y, gx, gy)
   s.start, s.goal = cell(s, x, y), cell(s, gx, gy)
   forget()
   for _, entry in ipairs(swarm.corridors or {}) do
     if entry.key == s.key then
       s.cached = entry.points
       break
+    end
+  end
+  if s.memory then
+    s.repair, r.repair_tail = r.repair_tail, nil
+    if not s.cached and not s.repair and swarm.corridors then
+      s.cached = field.join(s, swarm.corridors)
+      s.shared = s.cached ~= nil
     end
   end
   swarm.regional_job = job.id
@@ -98,7 +114,7 @@ local function seed(s, stride)
 end
 
 local function trace(s, id)
-  local path, previous = {}, nil
+  local path, previous = s.rejoined and s.tail or {}, nil
   while id ~= s.start do
     local before = s.parent[id]
     if not previous or previous - id ~= id - before then
@@ -163,8 +179,13 @@ local function advance(s)
       if s.exhausted then
         return
       end
-      forget(s.key)
+      if not s.shared then forget(s.key) end
+      if s.memory then s.repair = s.cached end
       s.invalidated = true
+    end
+    if s.repair then
+      s.tail = field.suffix(s, s.repair)
+      if s.exhausted then return end
     end
     seed(s, 8)
   end
@@ -199,7 +220,8 @@ local function advance(s)
     if not s.closed[id] then
       local x, y = grid.coordinates(s, id)
       local step, cost = s.stride, s.cost[id] + 1
-      if max(abs(x - s.x), abs(y - s.y)) <= step and visible(s, id, s.goal) then
+      if (max(abs(x - s.x), abs(y - s.y)) <= step and visible(s, id, s.goal))
+        or (s.tail and field.rejoin(s, id, x, y)) then
         trace(s, id)
         return smooth(s)
       end
@@ -246,6 +268,11 @@ function regional.tick(swarm)
     swarm.regional_job = nil
     return
   end
+  if s.memory and not memory.active(s.memory) then
+    regional.cancel(r)
+    r.regional = "fallback"
+    return
+  end
   s.probes, s.exhausted, s.age = 80, false, s.age + 1
   local result, points = advance(s)
   r.region_visits, r.region_checks = s.visits, s.checks
@@ -256,6 +283,8 @@ function regional.tick(swarm)
     remember(s, points)
   end
   r.cache_hit, r.cache_invalidated = s.hit, s.invalidated or r.cache_invalidated
+  r.field_hit, r.rejoined = s.hit and s.shared, s.rejoined
+  r.avoided = s.avoided
   r.regional, r.corridor, r.bend_index = result or "limit", points, 0
   if result == "ready" or result == "direct" then
     r.planned_types = s.names
@@ -291,6 +320,13 @@ end
 
 local function repair(job, center, r)
   forget(r.corridor_key)
+  memory.record(job, "blocked")
+  if job.orders and job.orders.memory and r.corridor then
+    r.repair_tail = {}
+    for i = max(1, r.bend_index), #r.corridor do
+      r.repair_tail[#r.repair_tail + 1] = r.corridor[i]
+    end
+  end
   r.corridor, r.planned_types, r.cache_invalidated = nil, nil, true
   if (r.repairs or 0) >= 2 then
     r.regional = "fallback"
@@ -303,6 +339,12 @@ end
 
 function regional.poll(job, center)
   local r = job.route
+  local intel = job.orders and job.orders.memory
+  if intel and not memory.active(intel) then
+    regional.cancel(r)
+    r.regional = "fallback"
+    return r.guide and r.target
+  end
   if not r.regional and r.used == 0 and not r.home_index then
     start(job, center, r)
   end

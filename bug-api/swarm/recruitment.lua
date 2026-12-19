@@ -1,6 +1,6 @@
-local query = require("query")
-local registry = require("registry")
-local policy = require("policy")
+local query = require("core.query")
+local registry = require("core.registry")
+local policy = require("permissions.policy")
 local recruitment = {}
 local limits = {
   max_units = 100,
