@@ -84,7 +84,7 @@ function creatures.read(prototype, overrides)
       result[key] = value
     end
   end
-  return result
+  return result, attack
 end
 
 function creatures.classify(name, overrides)
@@ -94,7 +94,8 @@ function creatures.classify(name, overrides)
   elseif overrides ~= nil and not creatures.valid(overrides) then
     return query.failure("invalid_classification")
   end
-  return creatures.read(prototype, overrides)
+  local result = creatures.read(prototype, overrides)
+  return result
 end
 
 return creatures

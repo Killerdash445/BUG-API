@@ -176,6 +176,7 @@ function movement.roster_changed(job)
   job.commandable_ids = nil
   local route = job.route
   if route and #job.members > 0 then
+    route.composition = nil
     local_path.cancel(route)
     regional.cancel(route)
     routes.cancel_check(route)

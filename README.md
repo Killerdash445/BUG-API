@@ -643,6 +643,11 @@ keeps intercepts close to the guard point. Normal attack permission is required.
 
 Only managed groups on site evaluate targets. Each pass considers up to 48 hostile
 candidates inside the mission radius and within 24 tiles of the group centre.
+In 2.0.0, at least one member's weapon must allow the target prototype.
+The same check applies to breaching a wall. An incompatible enemy still counts
+towards threat. The group reassesses when a member leaves or a replacement joins.
+This check uses explicit ammo target filters. It cannot guarantee a clear shot
+or damage through resistance.
 New decisions normally take place every 60 ticks. Checks for lost targets run
 on the operation schedule. Either force's friendship or ceasefire disqualifies
 the target. Neutral entities are excluded. A role or position is a group-level

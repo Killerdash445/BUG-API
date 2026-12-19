@@ -3,6 +3,8 @@ Version: 2.0.0
 Date: 2026-12-19
   Features:
     - Inspect current reservations, scheduler demand, regional route decisions and registered profiles for one integration with get_diagnostics.
+  Bugfixes:
+    - Tactical orders now skip targets and walls excluded by every member's ammo filter. Losing the last suitable attacker triggers a new decision.
   Compatibility:
     - Reorganised internal modules. The public bug-api remote interface keeps contract 1. Existing movement choices, orders and colony profiles carry forward.
 ---------------------------------------------------------------------------------------------------

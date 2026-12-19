@@ -44,17 +44,27 @@ function tactics.valid(opts)
   return true
 end
 
+local function add_weapon(allowed, attack)
+  if not allowed or not attack then return allowed end
+  local filter = attack.ammo_type and attack.ammo_type.target_filter
+  if not filter or #filter == 0 then return nil end
+  for _, name in ipairs(filter) do allowed[name] = true end
+  return allowed
+end
+
 local function composition(job, roles)
   local added = job.policy and job.policy.added
   local cached = job.route.composition
   if cached and cached.count == #job.members and cached.added == added then return cached end
-  local seen, counts = {}, {}
+  local seen, counts, allowed = {}, {}, {}
   local minimum, range, ranged = 0, math.huge, 0
   for _, unit in ipairs(job.members) do
     local name = unit.name
     local info = seen[name]
     if not info then
-      info = creatures.read(unit.prototype)
+      local attack
+      info, attack = creatures.read(unit.prototype)
+      allowed = add_weapon(allowed, attack)
       if roles then info.role = roles[name] or info.role end
       seen[name] = info
     end
@@ -69,13 +79,14 @@ local function composition(job, roles)
   job.route.composition = {
     added = added, count = #job.members,
     roles = counts, range = ranged * 2 > #job.members and range or nil,
-    minimum = minimum, flank = counts.flanker ~= nil,
+    minimum = minimum, flank = counts.flanker ~= nil, allowed = allowed,
   }
   return job.route.composition
 end
 
 function tactics.due(job, step)
   local route = job.route
+  if not route.composition then return true end
   if route.focus and not targets.allowed(job, step, route.focus) then return true end
   return game.tick >= route.next_choice
 end

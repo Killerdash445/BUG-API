@@ -43,8 +43,14 @@ local function inside(job, step, entity)
     and query.distance_squared(entity.position, job.route.group.position) <= 24 ^ 2
 end
 
+local function compatible(job, entity)
+  local allowed = job.route.composition.allowed
+  return not allowed or allowed[entity.name] == true
+end
+
 function targets.allowed(job, step, entity)
   return inside(job, step, entity) and hostile(job.spec.force, entity.force)
+    and compatible(job, entity)
 end
 
 local function score(context, target, kind, weight)
@@ -95,7 +101,8 @@ function targets.choose(job, step, style)
       local weight = opts.priorities and opts.priorities[kind] or defaults[opts.mission][kind]
       local within = not style.tether or query.distance_squared(entity.position, context.anchor)
         <= (step.attack_radius * style.tether) ^ 2
-      if within and weight > 0 and (kind ~= "production" or opts.mission == "attack") then
+      if within and weight > 0 and (kind ~= "production" or opts.mission == "attack")
+        and compatible(job, entity) then
         local rating = score(context, entity, kind, weight)
         local tie = rating == highest and (entity.unit_number or 0) < (best.unit_number or 0)
         if rating > highest or tie then
