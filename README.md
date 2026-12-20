@@ -3,48 +3,49 @@
 </h1>
 
 <p align="center">
-  <strong>Find, reserve and move swarms from your Factorio mod.</strong><br>
-  Control access to swarms, schedule temporary orders and manage team evolution and expansion.
+  <strong>Build swarm behaviour into your Factorio mod.</strong><br>
+  Find eligible units, reserve a squad, schedule orders and track the outcome through one Lua interface.
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Version <strong>2.0.0</strong></a>
-  &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
-  &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
-  &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
+  <a href="bug-api/info.json"><strong>Bug API 2.0.0</strong></a> ·
+  Interface <strong>v1</strong> · Factorio <strong>2.1.25+</strong> (2.1 series) ·
+  <a href="LICENSE">MIT</a>
 </p>
 
 <p align="center">
+  <strong><a href="https://mods.factorio.com/mod/bug-api">Mod Portal</a></strong> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="#compatibility">Compatibility</a> ·
-  <a href="#unit-queries">Unit queries</a> ·
-  <a href="#reserve-a-swarm">Reservations</a> ·
-  <a href="#manage-a-swarm">Swarm management</a> ·
-  <a href="#move-a-swarm">Movement</a> ·
-  <a href="#advanced-orders">Advanced orders</a> ·
-  <a href="#team-policies">Team policies</a> ·
-  <a href="#evolution">Evolution</a> ·
-  <a href="#expansion">Expansion</a> ·
+  <a href="#reference">API reference</a> ·
   <a href="#operation-lifecycle">Operation lifecycle</a> ·
-  <a href="#limits-and-errors">Limits and errors</a>
+  <a href="#limits-and-errors">Limits and errors</a> ·
+  <a href="bug-api/changelog.txt">Changelog</a>
 </p>
 
-Bug API is a standalone Lua library. Base Factorio is its only requirement.
-Space Age is an optional dependency. [Bug Manager](https://github.com/Killerdash445/Bug-Manager)
-uses Bug API for temporary Move and Attack orders starting in 1.4.0.
-Bug API works without Bug Manager.
-Installing the library alone leaves gameplay unchanged.
+**Installing for a modpack?** Match the Bug API version on the server and every client.
+Only base Factorio is required. Space Age is optional. The library adds no buttons or commands and
+leaves gameplay unchanged until another mod calls it. For player controls, see [Bug Manager](https://github.com/Killerdash445/Bug-Manager).
 
 > [!IMPORTANT]
-> Reservations leave existing orders alone. Movement, attacks, evolution and
-> settlement require explicit calls. The library never enables a force's native
-> AI or changes diplomacy or the map's expansion settings.
+> **Bug API 2.0.0 still uses interface version 1.** Call `remote.call("bug-api", method, ...)` at runtime.
+> Check `result.ok` before reading the payload. An accepted order can still fail before departure.
+> Keep its operation ID and [check the final state](#operation-lifecycle).
 
 ## Quick start
 
-Add `"bug-api >= 1.0.0"` to your mod's dependencies. For optional use, declare
-`"? bug-api >= 1.0.0"` and check the interface before calling it. Run these examples
-in a runtime event after initialisation. Avoid the data stage and `on_load`.
+Add one entry to the `dependencies` array in your mod's `info.json`.
+Choose a version that provides every feature you depend on.
+
+| Integration | Dependency entry |
+| --- | --- |
+| Require the full interface described here | `"bug-api >= 2.0.0"` |
+| Offer optional 2.0.0 integration | `"? bug-api >= 2.0.0"` |
+| Use the original query interface only | `"bug-api >= 1.0.0"` |
+
+### Find nearby biters
+
+Call this helper from a runtime event after initialisation. Avoid the data stage and `on_load`.
+It searches within 32 tiles of a player and leaves all units under their current orders.
 
 ```lua
 local function nearby_biters(player)
@@ -68,61 +69,150 @@ local function nearby_biters(player)
 end
 ```
 
+Use `local units, err, truncated = nearby_biters(player)` with a valid player. An empty array is a successful search with no matches.
+A true third return value means the sample was cut short. Narrow the area or filter by prototype.
+The helper returns `nil` and an error code if the interface or query is unavailable.
+
+### Send your first squad
+
+| Step | Call | What to keep |
+| --- | --- | --- |
+| 1 · Check access | [`get_capabilities(1)`](#compatibility) | Verify the contract, required methods and feature flags. |
+| 2 · Estimate | [`preview_swarm(request)`](#reserve-a-swarm) | Review `eligible`, `unit_ids` and `truncated`. Nothing is reserved yet. |
+| 3 · Reserve | [`reserve_swarm(request)`](#reserve-a-swarm) | Save `result.operation.id` in your mod's `storage`. |
+| 4 · Plan | [`preview_orders(owner, id, plan, start)`](#advanced-orders) | Check the steps and first approach. Release unused reservations. |
+| 5 · Dispatch | [`issue_orders(owner, id, plan, start)`](#advanced-orders) | Inspect the scheduled start and actual departure separately. |
+| 6 · Resolve | [`get_operation(owner, id)`](#operation-lifecycle) | Read `state`, `reason` and any `orders.failure`. Save outcomes you need to keep. |
+
+For a single destination, use [`preview_move` and `move_swarm`](#move-a-swarm).
+Use `cancel_operation(owner, id)` if the player abandons the request.
+
+> [!WARNING]
+> **Your mod controls player access.** Use `script.mod_name` as `owner` and the actual event's `player_index`.
+> Bind operation IDs to their callers. Recheck permissions, team, surface and visibility before acting.
+> Bug API checks that an owner name is active. It cannot authenticate a caller from that string.
+
+## Reference
+
+| Task | Documentation |
+| --- | --- |
+| Discover units | [Queries and snapshots](#unit-queries) · [Creature classification](#creature-classification) |
+| Manage ownership | [Reservations](#reserve-a-swarm) · [Split and merge](#manage-a-swarm) · [Losses and reinforcements](#losses-and-reinforcements) |
+| Plan movement | [Simple movement](#move-a-swarm) · [Obstacles](#how-swarms-handle-obstacles) · [Multi-step orders](#advanced-orders) |
+| Coordinate groups | [Squad departures](#squad-departures) · [Navigation profiles](#navigation-profiles) · [Regional memory](#regional-memory) |
+| Direct combat | [Tactics and targeting](#tactical-combat) · [Moving guard points](#moving-guard-points) |
+| Extend behaviour | [Species and profiles](#developer-profiles-and-events) · [Events](#operation-events) |
+| Manage a colony | [Team policies](#team-policies) · [Evolution](#evolution) · [Expansion](#expansion) |
+| Operate a server | [Compatibility](#compatibility) · [Diagnostics](#integration-diagnostics) · [Limits and errors](#limits-and-errors) · [Upgrades](#upgrades-and-recovery) |
+
 ## Compatibility
 
-**Target** · Factorio 2.1, base 2.1.25 or later. Install the same Bug API version
-on the server and each client. The library adds no buttons or commands of its own.
+The public entry point is `remote.interfaces["bug-api"]`. Internal Lua modules moved in 2.0.0.
+Use the remote interface so your integration can survive changes to the source layout.
 
-**Interface** · Check that the interface and method exist before calling
-`remote.call("bug-api", "get_capabilities", 1)`. Verify `ok` and `api_version == 1`
-on the response. The separate `version` field identifies the installed mod build.
-Use `features[method]` and the remote interface to check optional calls.
+1. Check that the interface and `get_capabilities` exist. For an optional dependency, disable only the affected feature if either is missing.
+2. Call `remote.call("bug-api", "get_capabilities", 1)`. Require `ok == true` and `api_version == 1`.
+3. Check both `features[method]` and the remote method before optional calls. Inspect flags on the capability response for options within a method.
+4. Repeat the checks after a configuration change. Pause dependent work if the contract is unavailable.
 
-Starting in 1.4.0, you can request a specific numeric contract. The only supported
-contract is **1**. Omitting the argument still selects version 1. A successful
-response includes `supported_api_versions = {1}`. Other requests return
-`unsupported_api_version`. Earlier 1.x builds ignore the argument, so always
-check the returned contract. Private builds before 1.0 do not advertise one.
+<details>
+<summary><strong>Feature flags and minimum versions · 1.3.1 to 2.0.0</strong></summary>
 
-**Upgrading** · Back up the save, replace the old ZIP and restart with matching
-versions. Saved IDs, reservations, orders, permissions and profiles carry over.
-Recheck active work with `list_operations(script.mod_name)`. A missing integration,
-team, surface or unit can end an operation. Keep your own records if you need
-more than the last 64 results across all mods.
+| Capability | Check | Available from |
+| --- | --- | --- |
+| Detach busy or lost members on eligible orders | `release_stragglers` | 1.3.1 |
+| Adaptive deadlines and motion samples | `adaptive_travel`, `movement_diagnostics` | 1.4.0 |
+| Local detours | `navigation_modes.adaptive` or `navigation_modes.wide` | 1.5.0 |
+| Longer crossings | `navigation_modes.regional` | 1.6.0 |
+| Staggered departures | `squad_departure` | 1.7.0 |
+| Tactical target selection | `tactical_combat` | 1.8.0 |
+| Species, notifications and route memory | `features.register_species`, `operation_event`, `regional_memory` | 1.9.0 |
+| Per-mod counters | `features.get_diagnostics` | 2.0.0 |
 
-Version 1.0.2 reconstructs reservation locks from active operations when mods change.
-Unknown save formats and conflicting ownership stop migration to protect the original data.
-Keep a backup and the matching mod versions. Check `api_version` and the methods you use
-after a configuration change. Pause dependent features if the contract is unavailable.
+</details>
 
-**2.0.0 checks** · The packaged library passed 45 scenarios on
-Factorio 2.1.25 and upgrade checks from 21 archived versions. Restoring the
-original saves with their matching 1.3.1 and 1.9.0 builds also passed. Test
-your own unit types, collision rules and player permissions on a copy first.
-The targeting checks cover a creature restricted to one target prototype,
-a mixed squad losing its only compatible attacker and a separate combat mod.
+`version` identifies the mod build. `api_version` identifies the contract. Since 1.4.0,
+`get_capabilities()` and `get_capabilities(1)` both select contract 1 and report
+`supported_api_versions = {1}`. Other requests return `unsupported_api_version`.
+Earlier 1.x versions ignore the argument. Private builds before 1.0 do not advertise a contract.
 
-Use the documented remote interface. Internal Lua modules moved in 2.0.0.
-If an integration imports private files directly, replace those imports before
-upgrading. Restore the original save and mod versions together for rollback.
+**Response format** · Successful calls return a table with `ok = true`.
+Rejected requests return `{ok = false, error = "code"}` and may identify an entry or step.
+Use tiles for distances and game ticks for time. At 60 UPS, 3,600 ticks equal one minute.
 
-**Integrating** · Keep the operation ID returned by a successful reservation.
-Use `preview_orders` before dispatch and `get_operation` to check the outcome.
-Release unused reservations with `cancel_operation`. A successful scheduling
-response confirms acceptance. Check the final state for completion.
+## Operation lifecycle
+
+| State | Holds units? | Next action |
+| --- | --- | --- |
+| `queued` | No | Wait for recruitment or cancel the request. |
+| `reserved` | Yes | Inspect the roster, configure resilience or choose a mission. |
+| `scheduled` | Yes | Wait for departure or withdraw the plan to keep the reservation. |
+| `moving` | Yes | Track the leg, holding period or combat phase. Recall or cancel when appropriate. |
+| `suspended` | No | Resume to queue another attempt within the original deadline. |
+| `completed`, `cancelled`, `expired`, `merged`, `failed` | No | Read the final record. Historical IDs identify the former roster. |
+
+A successful single-operation call returns `result.operation`. Store its `id` and inspect `state`,
+`unit_ids`, `count`, `created` and `expires`. Finished records include `finished` and may include a `reason`.
+A successful return can count as `completed` even after a failed approach. Inspect [the mission record](#read-order-progress) before awarding success.
+
+<details>
+<summary><strong>Lifecycle methods · preview, queue, suspend, resume, complete and cancel</strong></summary>
+
+| Call | What it does |
+| --- | --- |
+| `preview_swarm(request)` | Returns `eligible`, proposed `unit_ids` and `truncated` without registering or reserving bugs. |
+| `reserve_swarm(request)` | Reserves immediately or returns an error. |
+| `queue_swarm(request)` | Waits for availability. A successful call starts in `queued`. |
+| `get_operation(owner, id)` | Checks current eligibility and returns the active or recently finished record. |
+| `list_operations(owner)` | Returns active `operations` in ID order. |
+| `suspend_operation(owner, id)` | Releases all members while retaining the request and deadline. |
+| `resume_operation(owner, id)` | Queues a fresh attempt. Area requests may select different members. |
+| `complete_operation(owner, id)` | Marks a reserved operation complete and releases the bugs. |
+| `cancel_operation(owner, id)` | Ends any active request and releases its bugs. |
+| `get_status()` | Returns tick, counts by state, reserved and tracked unit totals and history size. |
+
+</details>
+
+The save retains the last **64 finished records shared across all mods**. Record results in your own
+storage if your players need a longer history. Use [events](#operation-events) to reduce polling.
 
 ## Unit queries
 
-`classify_unit(name, overrides?)` reads one unit prototype. The response includes
-`name`, base `health`, `speed`, `weapon` type when present, `minimum` and `range` in tiles.
-An unarmed unit defaults to reserve. Range over three tiles suggests ranged, otherwise
-frontline. Target masks supply biological and mechanical tags where available.
-Movement uses flight and ground tags, then ground collision layers as a hint.
+| Method | Result |
+| --- | --- |
+| `get_capabilities()` or `get_capabilities(1)` | Mod and contract versions, supported features, query bounds and operation limits including `limits.max_profiles`. |
+| `find_units(query)` | An array of unit snapshots in `units` and a `truncated` flag. Returned IDs become available for lookup. |
+| `count_units(query)` | A live `count`. Omit both position and radius to count across one surface. |
+| `get_unit(id)` | A fresh snapshot in `unit` for an ID returned by a search, or `unit_not_found` if unknown or removed. |
 
-Override labels for this call only. No unit is recruited or modified. Size uses
-the longest collision box side with thresholds of 0.5, 1 and 2 tiles. Any positive
-resistance suggests armour, with 50% or more in a damage type classed as resistant.
-Behaviour and intelligence are hints. An armed creature defaults to aggressive.
+| Input | Rules |
+| --- | --- |
+| `surface`, `force` | Exact names. Both are required. |
+| `position`, `radius` | Local searches need `{x = ..., y = ...}` and a radius of 0.01–256 tiles. Omit both only for a surface-wide count. |
+| `names` | Defaults to the eight vanilla biter and spitter types. Override with 1–64 existing unit prototype names, including modded units. |
+| `limit` | `find_units` only. Range 1–256, default 64. |
+
+**Ordering** · Factorio chooses the sample. Bug API sorts that subset by ID. A truncated sample may omit closer units.
+
+**Snapshots** · Each entry has `id` (unit number), `name`, `force`, `surface`, `position`, `reserved` and
+`activity`. Activity can be `grouped`, `distracted`, `commanded`, `idle` or `unknown`. Idle only describes
+the current command. Check eligibility again before acting.
+
+**Cost** · Counts skip registration. Avoid surface-wide counts every tick. Searches and successful
+reservations register IDs. Cleanup checks at most 64 records every 30 ticks and stops when the registry empties.
+
+**Errors.** Check for `invalid_query`, `unknown_option`, `invalid_surface`, `invalid_force`,
+`invalid_position`, `invalid_radius`, `invalid_names`, `invalid_limit`, `invalid_id` or
+`unit_not_found`.
+
+### Creature classification
+
+Check `features.classify_unit` before calling `classify_unit(name, overrides?)`. It reads one unit
+prototype and returns `name`, base `health`, `speed`, `weapon` type where present, `minimum` and `range`
+in tiles. Overrides change the labels for this call only. They grant no movement or weapon abilities.
+
+<details>
+<summary><strong>Classification fields and automatic defaults</strong></summary>
 
 | Field | Accepted values |
 | --- | --- |
@@ -135,45 +225,22 @@ Behaviour and intelligence are hints. An armed creature defaults to aggressive.
 | `intelligence` | instinctive, coordinated, tactical |
 | `behaviour` | passive, territorial, aggressive, protective |
 
-An unknown name or non-unit returns `invalid_unit`. Unrecognised labels and
-other fields return `invalid_classification`. Check `features.classify_unit` first.
+Unarmed units default to reserve. Armed units default to aggressive and use ranged above three tiles,
+otherwise frontline. Target masks supply biological, mechanical and movement hints. Ground collision
+layers provide a fallback. Size uses the longest collision box side, with thresholds of 0.5, 1 and 2 tiles.
+Positive resistance suggests armour. A resistance of 50% or higher in any damage type suggests resistant.
 
-Call `remote.call("bug-api", method, ...)`. Success returns a table with `ok = true`.
-Invalid requests return `{ok = false, error = "code"}`.
+An unknown name or non-unit returns `invalid_unit`. Invalid labels and unexpected fields return `invalid_classification`.
 
-| Method | Result |
-| --- | --- |
-| `get_capabilities()` or `get_capabilities(1)` | Mod and contract versions, supported features, query bounds and operation limits including `limits.max_profiles`. |
-| `find_units(query)` | An array of unit snapshots in `units` and a `truncated` flag. Returned IDs become available for lookup. |
-| `count_units(query)` | A live `count`. Omit both position and radius to count across one surface. |
-| `get_unit(id)` | A fresh snapshot in `unit` for an ID returned by a search, or `unit_not_found` if unknown or removed. |
-
-**Filters.** Supply exact `surface` and `force` names. Local queries require
-`position = {x = ..., y = ...}` and a `radius` of 0.01–256 tiles. The default filter
-includes the eight standard biter and spitter types. Override it with `names`, an
-array of 1–64 existing unit prototype names, including modded ones.
-
-**Search limits.** Only searches accept `limit` (1–256, default 64). The engine
-selects the matches, then Bug API sorts the returned subset by ID. For a truncated
-result, narrow the area or filter by type. These results have no nearest-first guarantee.
-
-**Snapshots.** Each contains `id` (Factorio unit number), `name`, `force`, `surface`,
-`position`, `reserved` and `activity`. Activity can be `grouped`, `distracted`, `commanded`, `idle`
-or `unknown`. Idle describes the current command state and grants no control over a unit.
-Recheck before acting. Your mod must enforce its own player permissions and visibility.
-
-**Errors.** Check for `invalid_query`, `unknown_option`, `invalid_surface`, `invalid_force`,
-`invalid_position`, `invalid_radius`, `invalid_names`, `invalid_limit`, `invalid_id` or
-`unit_not_found`.
-
-**Cost.** Searches use Factorio's native filters on demand. Counts skip registration.
-Avoid polling surface-wide counts every tick. Searches and successful reservations remember unit IDs.
-Cleanup checks at most 64 records every 30 ticks and stops when the registry is empty.
+</details>
 
 ## Reserve a swarm
 
-Ask for two to six small biters near a point and leave at least two eligible
-units free. Save the returned operation ID in your own mod's storage.
+Use `preview_swarm(request)` for a live estimate. Then choose `reserve_swarm` for an immediate decision or
+`queue_swarm` to wait. A reservation protects units from competing Bug API requests. It leaves their existing commands alone.
+
+The helper below reserves two to six small biters within 48 tiles and leaves two eligible locals free.
+Pass surface and force objects to this helper. The request itself uses their names.
 
 ```lua
 local function reserve_near(surface, force, position)
@@ -202,18 +269,6 @@ local function reserve_near(surface, force, position)
 end
 ```
 
-**Already picked the bugs?** For an exact selection, replace the area and size options
-with `ids`. Pass 1–100 unique IDs previously registered by a search or reservation.
-The entire selection must be available on the requested team and surface.
-
-```lua
-local function reserve_selected(surface, force, ids)
-  return remote.call("bug-api", "reserve_swarm", {
-    owner = script.mod_name, surface = surface.name, force = force.name, ids = ids,
-  })
-end
-```
-
 | Request field | Behaviour |
 | --- | --- |
 | `owner` | Use `script.mod_name` for every call. The name must belong to an active integration. |
@@ -226,14 +281,30 @@ end
 | `single_wander` | With `allow_wander`, also accept a compound command containing exactly one matching wander. Defaults to false. |
 | `allow_wander` | Defaults to false. Opt in to accept the standard solo wander pattern. Scripts can issue the same pattern. |
 
-Grouped, distracted, inactive or already reserved units are excluded. Factorio may
-give a previously idle unit a wander command within a few ticks. With the default
-settings, that ends its reservation. Check the current operation before relying on it.
+**Availability can change.** Grouped, distracted, inactive and already reserved units are excluded.
+Factorio can give an idle unit a wander command within a few ticks. By default, that ends its reservation.
+Allow wanderers only if the calling mod accepts that a script could issue the same pattern.
+
+<details>
+<summary><strong>Reserve exact IDs</strong> · select up to 100 known units</summary>
+
+Replace the area and size fields with `ids`. Pass 1–100 unique IDs previously registered by a search
+or reservation. The entire selection must be available on the requested team and surface.
+
+```lua
+local function reserve_selected(surface, force, ids)
+  return remote.call("bug-api", "reserve_swarm", {
+    owner = script.mod_name, surface = surface.name, force = force.name, ids = ids,
+  })
+end
+```
+
+</details>
 
 ## Manage a swarm
 
-Use these calls with the operation ID from a reservation. Inspect or configure a
-reserved, scheduled or moving group. Split and merge before scheduling.
+Inspect or configure a reserved, scheduled or moving swarm with its operation ID.
+Split and merge **before scheduling**. The [squad departure](#squad-departures) option keeps a moving formation under one operation.
 
 | Call | Result |
 | --- | --- |
@@ -241,9 +312,31 @@ reserved, scheduled or moving group. Split and merge before scheduling.
 | `split_swarm(owner, id, selection)` | Returns the remaining `operation` and a new `child`. Select specific member IDs or a number of bugs to separate. |
 | `merge_swarms(owner, id, donor_id, max_distance)` | Transfers the donor's members into `operation`. Optionally limit centre distance to 0–256 tiles. |
 | `configure_swarm(owner, id, options)` | Sets a survival threshold and optional replacement budget for the current roster. Pass `false` to restore strict handling. |
+| `request_reinforcements(owner, id)` | Queues one manual search for a missing unit type when the replacement policy permits it. |
 
-**Example** — Keep a group of six moving while at least two survive. Recruit up to
-four replacements over the trip, keeping two eligible locals free at each search.
+<details>
+<summary><strong>How members, deadlines and IDs change after a split or merge</strong></summary>
+
+**Splitting** · For a numeric split, the outermost unit and its closest neighbours form the child.
+Ties favour lower IDs. Both groups must retain at least one member. The child inherits the deadline.
+
+**Merging** · Match owner, force, surface and wander settings. The combined operation keeps the earlier
+deadline and higher `leave` value. The donor ends as `merged` with `merged_into` pointing to the receiving ID.
+Edited groups resume with their exact IDs. Neither action frees members or issues orders.
+
+</details>
+
+### Losses and reinforcements
+
+By default, losing a member ends the operation. Set `min_survivors` from 1 to the current size to
+continue after removals. Falling below that threshold ends the operation even if replacements remain.
+Transfers and loss of group control also end the operation.
+
+<details>
+<summary><strong>Example · keep two survivors and recruit up to four replacements</strong></summary>
+
+This example keeps a group of six moving while at least two survive. It allows four replacements
+over the trip and leaves two eligible locals free at each search.
 
 ```lua
 local function protect_swarm(id)
@@ -256,48 +349,28 @@ local function protect_swarm(id)
 end
 ```
 
-**Splitting and merging.** For a numeric split, the outermost bug and its closest
-neighbours form the child. Ties use the lower unit ID. Both groups must keep at
-least one bug. The child inherits the original deadline. Merging requires the same
-owner, team, surface and wander setting. The combined group keeps the earlier
-deadline and higher `leave` value. The donor ends as `merged` with `merged_into` set
-to the receiving ID. Edited groups resume with their exact IDs. These calls issue
-no orders and release no members into the recruitment pool.
+| Option | Behaviour |
+| --- | --- |
+| `replacements` | Omit or set to zero for survivors only. A budget of 1–100 requires `radius` of 0.01–256 tiles. This allows new members even on an original exact-ID request. |
+| `leave` | Defaults to the reservation floor. Can only increase, up to 255. |
+| `manual` | Set `true` for manual searches since 1.3.0. Omit for automatic replacement. A non-boolean returns `invalid_manual`. |
+| `visible_to` | Existing force name. Requires live visibility of replacement units and stops recruitment on the return leg. Unknown names return `invalid_force`. |
+| `release_stragglers` | Opt in to releasing busy or detached members without taking over their new commands. Check the capability first. |
 
-**Calling for reinforcements.** In 1.3.0, set `manual = true` with a replacement
-budget to wait for `request_reinforcements(owner, id)`. Success queues one search
-for one missing type. Check the operation's `resilience.added` for the result.
-`no_replacements` means there is no eligible vacancy or the group is returning.
-`refill_busy` means a request is pending or cooling down. A non-boolean mode
-returns `invalid_manual`. Omit manual mode for automatic searches. Set
-`visible_to` to an existing force name to require live visibility before adding
-a replacement and stop recruitment on the return leg. An unknown force returns
-`invalid_force`. Keep permissions and cooldowns in the calling mod.
+</details>
 
-**Surviving losses.** By default a removed member ends the operation. Set
-`min_survivors` from 1 to the current size to continue after removals. Dropping below
-it ends the operation immediately on detection, even with replacements available.
-Transfers and loss of group control end the operation.
+> [!TIP]
+> **Recruit away from active combat.** A native attack can claim a waiting unit even with wanderers enabled.
+> Check `operation.resilience.detached` and the final outcome. Independent units can damage the target too.
 
-**Keeping a squad moving** · With Bug API 1.3.1 or later, check
-`get_capabilities().release_stragglers` before passing `release_stragglers = true`
-to `configure_swarm`. For area reservations using `issue_orders` or `schedule_orders`,
-a bug that becomes busy before launch or leaves the group is released. The API
-leaves its new orders alone. The original `min_units` applies at departure, and
-`min_survivors` and the recall threshold still apply during travel. Read
-`operation.resilience.detached` for the count. These departures do not consume
-replacements. The flag defaults to false. Exact selections, basic moves and
-expeditions keep strict handling. Non-boolean values return
-`invalid_release_stragglers`.
+<details>
+<summary><strong>Replacement timing, manual requests and straggler rules</strong></summary>
 
-Recruit away from active combat when queuing several departures. A native
-attack distraction can claim a waiting unit even with wanderers enabled.
-Use the operation outcome and detached count to check delivery. Damage to a
-target can also come from a unit acting independently.
+With `manual = true`, a successful request queues a search. Check `operation.resilience.added` to
+confirm a replacement joined. `no_replacements` means there is no eligible vacancy or the group is
+returning. `refill_busy` means another request is pending or cooling down. The caller enforces player
+permissions and cooldowns.
 
-- Omit `replacements` or use zero to continue with survivors alone. A budget of
-  1–100 requires a search `radius` of 0.01–256 tiles around the survivors' centre.
-  This explicitly allows new members even for an original exact-ID reservation.
 - Only eligible members of the missing prototype, force and surface qualify. The
   original wander rule applies. `leave` defaults to the reservation's floor and
   can only increase, up to 255. Recruits join the current route if moving.
@@ -313,10 +386,21 @@ target can also come from a unit acting independently.
   Disabling clears the counters. After losses the current roster becomes the exact
   selection for resume. A new policy starts with a new budget.
 
+With `release_stragglers = true`, only area reservations using `issue_orders` or `schedule_orders`
+can release busy members at launch or units that leave the group. The original `min_units` applies
+at departure. During travel, `min_survivors` and the recall threshold still apply. Detachments
+do not consume replacements. Exact selections, basic moves and expeditions remain strict.
+The flag defaults to false. Other types return `invalid_release_stragglers`.
+
+</details>
+
 ## Move a swarm
 
-Start with an operation in the `reserved` state. Pass a point on its current surface.
-Both single units and groups use the same calls.
+For one trip, start with a `reserved` operation and a destination on its surface.
+Check the first approach before starting. A rejected preview leaves a valid reservation in place.
+
+<details>
+<summary><strong>Lua example · preview a destination and start moving</strong></summary>
 
 ```lua
 local function move_reserved(id, destination)
@@ -329,6 +413,8 @@ local function move_reserved(id, destination)
   return remote.call("bug-api", "move_swarm", owner, id, options)
 end
 ```
+
+</details>
 
 | Call | Result |
 | --- | --- |
@@ -351,28 +437,32 @@ end
 
 ### How swarms move
 
-Advanced orders form around the member nearest the centre. Dispersed groups
-have up to 45 ticks to close ranks before departure. Factorio moves each unit
-from its current position. `movement.center` is the last sampled mean member
-position during travel, and `forming` and `checking` indicate a muster or path check.
-A rally point is a target, separate from the current swarm position.
+Factorio steers units from their current positions. Advanced orders form around the member nearest
+the centre. Dispersed groups have up to 45 ticks to close ranks. Read `movement.center` for the last
+sampled mean position. A rally point describes where the group is headed.
 
-In 1.3.1, advanced orders keep members focused on the route while forming or
-regrouping. Nearby enemies can still damage them. Use `attack_area` at a stop
-to engage targets there. The API releases control if another script takes over
-the group.
+The API samples members every ten ticks. A group making progress on a detour can temporarily move
+away from its destination. If Factorio is still finding a path, one extra stall interval is available.
+Travel, recall and reservation deadlines still apply.
+
+Since 1.3.1, advanced orders keep members focused on travel while forming or regrouping.
+Enemies can still damage them. Use `attack_area` to engage at a stop.
 
 ### How swarms handle obstacles
 
-Factorio steers the units. Bug API checks the members every ten ticks. A group
-following a detour may need to move away from its destination first. Advanced
-orders now give it time to do that while the group keeps reaching new positions.
-If Factorio is still finding a path, the API allows up to one extra stall interval.
-The travel timeout, recall timer and reservation deadline still apply.
+| Goal | Setting or check |
+| --- | --- |
+| Keep the centre fixed | Leave `fallback_radius` at zero. The arrival radius still applies. |
+| Allow a nearby approach | Set `fallback_radius` to 1–24 tiles. Compare `movement.requested` with `movement.target`. Arrival uses the latter. |
+| Check progress | Read `waypoint`, `legs`, `arrived`, `retries` and `deadline` in `operation.movement`. |
+| Recognise a pause | `forming` indicates a muster. `checking` indicates a path check. `detouring` indicates an intermediate approach. |
 
-- **Exact destination** · Leave `fallback_radius` at zero to keep the goal fixed.
-  The arrival radius still applies. A preview checks clearance at the first stop,
-  using the member with the largest collision box.
+A preview checks the first stop with the largest collision box. Crowds, different collision masks
+and changing terrain can still prevent arrival.
+
+<details>
+<summary><strong>Approach search, recovery budgets and motion diagnostics</strong></summary>
+
 - **Flexible destination** · Set `fallback_radius` to allow other approach points.
   The search checks eight directions on inner rings and sixteen on the outer rim.
   If a trip stalls with retries left, the API can ask Factorio to check a nearby
@@ -395,16 +485,9 @@ up to four at once. It waits up to 60 ticks for the result. Busy or unavailable
 checks fall back to local clearance and native movement. Different collision
 masks, changing terrain and crowds can still prevent arrival.
 
-**Read the result.** Poll `get_operation` and inspect `operation.movement` for
-`waypoint`, `legs`, `arrived`, `retries` and `deadline`. Compare `requested` with
-`target` to see whether the destination changed. A fallback may shift the
-target by up to `fallback_radius` tiles. Arrival is measured from that target.
-Since 1.2.0, `path_checks` counts reachability requests and `path_adjustments`
-counts checked approaches actually used on this route. Both can be zero on a
-successful trip. Use `operation.state` to confirm completion.
-
-**Movement diagnostics** · In 1.4.0, check `get_capabilities().movement_diagnostics`.
-Read these optional ticks on `operation.movement` during travel.
+Since 1.2.0, `path_checks` counts reachability requests and `path_adjustments` counts checked
+approaches actually used. A successful trip can report zero for both.
+Check `get_capabilities().movement_diagnostics` for these optional ticks on `operation.movement`.
 
 | Field | What it measures |
 | --- | --- |
@@ -416,18 +499,21 @@ If `leg_started` exists and `last_motion_tick` is absent, no such movement has
 been observed yet. Older in-flight saves may lack the start tick. Movement can
 include a detour or regrouping. Check arrivals separately.
 
-**Release.** Completion, cancellation or timeout disbands the API group and leaves
-survivors alive. A changed group command or extra member causes Bug API to yield
-control. Identical replacement commands cannot always be distinguished. Use
-`cancel_operation` to stop a trip. Withdraw scheduled orders before suspending.
+</details>
+
+**Release** · Completion, cancellation or timeout disbands the API group and leaves survivors alive.
+A changed group command or extra member causes Bug API to yield control. Identical replacement commands
+cannot always be distinguished. Cancel to stop a trip. Withdraw scheduled orders before suspending.
 
 ## Advanced orders
 
-Use a plan when a group needs several temporary jobs. Start with a **reserved**
-operation. This example waits one second, goes to a rally point, holds for five
-seconds and returns. At 60 updates per second, the recall timer gives the swarm
-up to 20 seconds away and the overall deadline allows another 10 seconds to get home.
-The reservation must last long enough to cover the delay and trip.
+Use a plan for multiple stops or timed actions. Start with a `reserved` operation.
+The example schedules departure 60 ticks from now, holds for 300 ticks after arrival and requests
+a return. At 60 UPS, the recall timer is set for 20 seconds after the scheduled start.
+Allow enough reservation time for the delay, trip and return. The earliest deadline wins.
+
+<details>
+<summary><strong>Lua example · schedule a hold and return</strong></summary>
 
 ```lua
 local function send_patrol(id, point)
@@ -445,6 +531,8 @@ local function send_patrol(id, point)
 end
 ```
 
+</details>
+
 | Call | Result |
 | --- | --- |
 | `preview_orders(owner, id, plan, start)` | Checks the plan, generated destinations and first approach. Returns `orders` and `movement`. |
@@ -452,15 +540,15 @@ end
 | `schedule_orders(owner, entries, start, spacing)` | Schedules 1–16 distinct reservations. Each entry is `{id = id, orders = plan}`. Returns `operations` in input order. |
 | `withdraw_orders(owner, id)` | Removes pending orders and keeps the reservation. After departure use `return_swarm` or `cancel_operation`. |
 
-**Coordinated departures.** Use an absolute game tick for `start` (default next
-tick). Use `spacing = 0` for a shared start or a positive number of ticks between
-entries. The whole batch must pass validation before scheduling. Invalid entries
-return a one-based `entry` and, where available, `step`. Each swarm is checked again
-at launch and can then fail independently. A scheduled reservation still needs
-eligible units. For delays, consider the opt-in `allow_wander` setting above.
+**Coordinated departures** · `start` is an absolute tick, defaulting to the next tick.
+Use zero spacing for a shared start or positive ticks to stagger the entries. Validation covers
+the whole batch. A rejected entry reports its one-based `entry` and, where possible, `step`.
+Each group is checked again at launch and can fail independently.
 
-**Build a plan** with a dense `steps` array of 1–12 entries. Each needs an `action`
-and `destination = {x = ..., y = ...}` on the reservation's surface.
+### Build a plan
+
+Supply a dense `steps` array of 1–12 entries. Each step needs an `action` and
+`destination = {x = ..., y = ...}` on the reservation's surface.
 
 | Action | Behaviour after arrival |
 | --- | --- |
@@ -468,22 +556,80 @@ and `destination = {x = ..., y = ...}` on the reservation's surface.
 | `hold` | Stop the group for `duration` ticks. |
 | `attack_area` | Request Factorio's area attack around the original destination for `duration` ticks. Set `attack_radius` to 1–64 tiles. Only native hostile targets qualify. |
 
-Duration is 1–216,000 ticks. An early finish of the native area command allows
-another attempt at most once per 60 ticks. Set `fallback_radius` for an occupied
-approach point. It only shifts the approach. An area attack completing its allotted
-time does not guarantee destruction of every target.
+Timed actions accept `duration` of 1–216,000 ticks. If a native area attack ends early,
+the API retries at most once per 60 ticks. A fallback changes the approach point.
+The attack stays centred on the original destination. Enemies may survive the allotted time.
 
-Each step accepts the movement settings `radius`, `fallback_radius`, `stall_ticks`
-and `retries` above. Use `arrival_percent` (1–100, default 100) to proceed once
-that percentage of current members arrives, rounded up. All members still belong
-to the swarm. Set `travel_timeout` to cap the approach, excluding the action.
+Each step accepts `radius`, `fallback_radius`, `stall_ticks` and `retries`.
+Use `arrival_percent` (1–100, default 100) to advance once that share of the current roster arrives,
+rounded up. The remaining units still belong to the swarm. `travel_timeout` limits the approach only.
 
-**Squad departures · experimental**
+<details>
+<summary><strong>Plan options · cycles, return, recall, deadlines and behaviour</strong></summary>
 
-From 1.7.0, check `get_capabilities().squad_departure` before adding
-`squad = {formation = "column", preferred_size = 25, spacing = 30}` to the
-first native step. Leave it out for ordinary movement. Invalid fields, later
-steps and combinations with custom routing return `invalid_squad`.
+| Plan option | Behaviour |
+| --- | --- |
+| `cycles` | Repeat the sequence 1–16 times. Default 1. |
+| `return_home` | Return after the final cycle. Otherwise release the group there. |
+| `home_radius` | Require all survivors to reach this radius (2–64 tiles) around the first member's departure point. Defaults to the active step's radius. |
+| `recall_after` | Automatically recall this many ticks after the scheduled start. Leave time for the return before the deadline. |
+| `recall_below` | Recall when membership falls below this number. Enable survival first and keep its minimum below this threshold. Losing too many still ends the operation. |
+| `on_failure` | Default `"fail"`. Use `"return"` to attempt recall after a stall, travel timeout or blocked onward route. Lost ownership always ends control. |
+| `timeout` | Hard limit from scheduled start, including the return trip. Expiry releases the group. The original reservation deadline always applies. |
+| `behaviour` | Use a [registered profile](#developer-profiles-and-events) for defaults. Explicit step settings take precedence. |
+| `notify` | Set `true` for [operation events](#operation-events). |
+| `intelligence` | Opt in to [regional memory](#regional-memory) for this plan. |
+
+</details>
+
+<details>
+<summary><strong>Fixed and adaptive travel limits</strong></summary>
+
+**Travel time per stop** · An integer sets a fixed limit in ticks. Omit the field
+to rely on the plan and reservation deadlines. With Bug API 1.4.0, check
+`get_capabilities().adaptive_travel` before using a range such as
+`travel_timeout = {minimum = 7200, maximum = 18000}`. Both bounds must be integers
+from 1 to 216,000 with the minimum no greater than the maximum. Invalid values
+return `invalid_timeout` before dispatch.
+
+At each departure, the API measures the straight line from the squad centre to
+the approach point and uses the slowest positive base speed among the current
+unit types. It allows 1.5 times that journey plus 600 ticks, rounded up and
+clamped to the range. If no speed is available it uses the maximum. Retries
+share the same allowance.
+Read `orders.adaptive_travel` and `orders.until_tick` while travelling. Recall,
+plan and reservation deadlines still take priority. Budget separately for the
+return trip.
+
+</details>
+
+### Read order progress
+
+**Read progress** from `get_operation(owner, id).operation.orders`. Compare `start`
+with actual `started`, then inspect `phase`, `step`, `cycle`, `completed`, `until_tick`
+and `deadline`. During a trip, `movement` covers the current leg. A successful
+early return can also end as `completed`. Check `recall_reason` for `manual`, `timer`,
+`losses`, `finished` or a route failure. Cancel to release immediately.
+
+For a stalled approach, travel timeout or failed transition to another stop,
+`orders.failure` records `reason`, `tick`, `step` and `cycle` before automatic recall.
+If the leg started, the record also carries the movement ticks, `retries`,
+`arrived` and `count` from that leg. The return trip has separate live movement
+data. A blocked next stop has no departure measurements. Check the operation's
+own `reason` for a later return failure, cancellation or hard deadline.
+
+Scheduled departures run in start-tick then operation-ID order within the shared
+four-command budget. Progress and action timers are sampled every ten ticks.
+Busy ticks can delay transitions. Hard deadlines are checked every tick.
+
+### Squad departures
+
+**Experimental · 1.7.0+** · Check `get_capabilities().squad_departure`.
+Add `squad = {formation = "column", preferred_size = 25, spacing = 30}` to the first native step.
+Omit it for ordinary movement. Invalid fields, later steps and combinations with custom routing return `invalid_squad`.
+
+<details>
+<summary><strong>Formations, spacing limits and squad status</strong></summary>
 
 - **Column** (`"column"`) sends the nearest ranks first. **Front** (`"front"`)
   divides units across the direction of travel. These are departure groups.
@@ -504,11 +650,12 @@ steps and combinations with custom routing return `invalid_squad`.
   empties on reunion. An outside command ends the operation with
   `control_changed` and leaves that group under its new controller.
 
-**Navigation profiles · experimental**
+</details>
 
-From 1.5.0, check `get_capabilities().navigation_modes` for a table of supported
-names before setting `navigation` on a step. A preview validates the option
-without starting a search.
+### Navigation profiles
+
+**Experimental · 1.5.0+** · Check `get_capabilities().navigation_modes` before setting
+`navigation` on a step. A preview validates the option without starting a search.
 
 | Step setting | Local route planning |
 | --- | --- |
@@ -523,7 +670,8 @@ option remains available when `get_capabilities().local_path` is true. Enabling
 it uses the largest member's collision profile and reports `legacy` in
 `orders.navigation`. Other value types return `invalid_step`.
 
-**Regional routes**
+<details>
+<summary><strong>Regional routes</strong> · longer crossings, shared corridors and repairs</summary>
 
 Regional guidance can start when horizontal plus vertical separation is 49–256 tiles.
 Factorio continues moving the squad while the planner checks a straight route, then
@@ -547,7 +695,10 @@ Check `movement.regional` for `searching`, `ready`, `following`, `arriving` or
 `get_status().cached_corridors` reports the cache size. Configuration changes and
 the last operation ending clear the cache.
 
-**Local recovery**
+</details>
+
+<details>
+<summary><strong>Local recovery</strong> · A* search, clearance checks and diagnostics</summary>
 
 When a squad regroups short of its destination, it can try one local A* search
 before its first retry. The search uses a four-direction grid. If the squad centre falls on blocked
@@ -583,55 +734,16 @@ tick. A search stops after 64 ticks or 512 queue removals. Check
 `rally` and `next_rally` identify temporary bends while active. A route remains
 an estimate. Crowds and changing obstacles can still prevent arrival.
 
-**Travel time per stop** · An integer sets a fixed limit in ticks. Omit the field
-to rely on the plan and reservation deadlines. With Bug API 1.4.0, check
-`get_capabilities().adaptive_travel` before using a range such as
-`travel_timeout = {minimum = 7200, maximum = 18000}`. Both bounds must be integers
-from 1 to 216,000 with the minimum no greater than the maximum. Invalid values
-return `invalid_timeout` before dispatch.
-
-At each departure, the API measures the straight line from the squad centre to
-the approach point and uses the slowest positive base speed among the current
-unit types. It allows 1.5 times that journey plus 600 ticks, rounded up and
-clamped to the range. If no speed is available it uses the maximum. Retries
-share the same allowance.
-Read `orders.adaptive_travel` and `orders.until_tick` while travelling. Recall,
-plan and reservation deadlines still take priority. Budget separately for the
-return trip.
-
-| Plan option | Behaviour |
-| --- | --- |
-| `cycles` | Repeat the sequence 1–16 times. Default 1. |
-| `return_home` | Return after the final cycle. Otherwise release the group there. |
-| `home_radius` | Require all survivors to reach this radius (2–64 tiles) around the first member's departure point. Defaults to the active step's radius. |
-| `recall_after` | Automatically recall this many ticks after the scheduled start. Leave time for the return before the deadline. |
-| `recall_below` | Recall when membership falls below this number. Enable survival first and keep its minimum below this threshold. Losing too many still ends the operation. |
-| `on_failure` | Default `"fail"`. Use `"return"` to attempt recall after a stall, travel timeout or blocked onward route. Lost ownership always ends control. |
-| `timeout` | Hard limit from scheduled start, including the return trip. Expiry releases the group. The original reservation deadline always applies. |
-
-**Read progress** from `get_operation(owner, id).operation.orders`. Compare `start`
-with actual `started`, then inspect `phase`, `step`, `cycle`, `completed`, `until_tick`
-and `deadline`. During a trip, `movement` covers the current leg. A successful
-early return can also end as `completed`. Check `recall_reason` for `manual`, `timer`,
-`losses`, `finished` or a route failure. Cancel to release immediately.
-
-For a stalled approach, travel timeout or failed transition to another stop,
-`orders.failure` records `reason`, `tick`, `step` and `cycle` before automatic recall.
-If the leg started, the record also carries the movement ticks, `retries`,
-`arrived` and `count` from that leg. The return trip has separate live movement
-data. A blocked next stop has no departure measurements. Check the operation's
-own `reason` for a later return failure, cancellation or hard deadline.
-
-Scheduled departures run in start-tick then operation-ID order within the shared
-four-command budget. Progress and action timers are sampled every ten ticks.
-Busy ticks can delay transitions. Hard deadlines are checked every tick.
+</details>
 
 ### Tactical combat
 
-From 1.8.0, check `get_capabilities(1).tactical_combat` before including a
-`tactics` table on an `attack_area` step. Omit the table to keep native area
-attacks. For example, `tactics = {mission = "defend", personality = "protective"}`
-keeps intercepts close to the guard point. Normal attack permission is required.
+**1.8.0+** · Check `get_capabilities(1).tactical_combat` before adding `tactics` to an `attack_area` step.
+For example, `tactics = {mission = "defend", personality = "protective"}` keeps intercepts close
+to the guard point. Omit the table for native area attacks. Normal attack permission is required.
+
+<details>
+<summary><strong>Tactical options · mission, personality, risk, priorities, roles, flanking and walls</strong></summary>
 
 | Option | Effect |
 | --- | --- |
@@ -643,24 +755,24 @@ keeps intercepts close to the guard point. Normal attack permission is required.
 | `flank` | Set true to request a side approach when space allows. |
 | `breach` | Set true on Attack only to permit targeting a hostile wall on the line to a selected enemy. Off by default. |
 
-Only managed groups on site evaluate targets. Each pass considers up to 48 hostile
-candidates inside the mission radius and within 24 tiles of the group centre.
-In 2.0.0, at least one member's weapon must allow the target prototype.
-The same check applies to breaching a wall. An incompatible enemy still counts
-towards threat. The group reassesses when a member leaves or a replacement joins.
-This check uses explicit ammo target filters. It cannot guarantee a clear shot
-or damage through resistance.
-New decisions normally take place every 60 ticks. Checks for lost targets run
-on the operation schedule. Either force's friendship or ceasefire disqualifies
-the target. Neutral entities are excluded. A role or position is a group-level
-preference. Wall checks estimate cover, and physical pathing and projectiles
-remain under Factorio's control. After release, vanilla AI and diplomacy apply.
-Set mutual friendship for lasting peace.
+</details>
 
-Read `operation.orders.combat` for the latest mission, personality, role counts,
-threat, target category, decision, tick and number of choices. A risk withdrawal
-sets `recall_reason` to `risk`. Invalid combinations return `invalid_tactics`
-before scheduling. No external combat mod is required.
+**Target selection** · Groups on site consider up to 48 hostile candidates inside the mission radius
+and within 24 tiles of the group centre. Friendship or a ceasefire in either direction disqualifies
+a target. Neutral entities are excluded. Keep friendship mutual for lasting peace after release.
+
+**Weapon compatibility** · In 2.0.0, at least one member's ammo filter must permit the target
+prototype, including a wall selected for breaching. An incompatible enemy can still count towards
+threat. Losing a member or adding a replacement triggers reassessment. An allowed target can still
+be behind cover or resist damage.
+
+**Timing and results** · New decisions normally occur every 60 ticks. Lost targets are checked
+on the operation schedule. Roles and firing positions are group preferences. Factorio handles
+physical movement, projectiles and combat. No external combat mod is required.
+
+Read `operation.orders.combat` for the mission, personality, role counts, threat, target category,
+decision, tick and choice count. A risk withdrawal sets `recall_reason` to `risk`.
+Invalid combinations return `invalid_tactics` before scheduling.
 
 ### Moving guard points
 
@@ -676,47 +788,55 @@ Check `remote.interfaces["bug-api"].redirect_guard` before use on older installa
 
 ## Developer profiles and events
 
-From 1.9.0, use your mod name as `owner`. Check `get_capabilities(1).features`
-before calling a new method. Register once during initialisation or configuration
-changes. Each owner has up to 32 species and 32 behaviours. Use 1–64 letters,
-digits, dots, underscores or hyphens for each name. Pass `false` as the final
-registration argument to remove an entry. Removing the owner clears its catalog.
+**1.9.0+** · Check `get_capabilities(1).features` before calling optional methods.
+Register species and behaviours during initialisation or a configuration change with `script.mod_name`
+as owner. Each mod can register **32 species and 32 behaviours**.
 
-- `register_species(owner, name, members)` maps 1–16 unit prototype names to
-  classification overrides. For example, use `{["small-biter"] = {role = "guard"}}`.
-  The registration name supplies the species. `get_species(owner, name)` returns
-  `members` with the current prototype data and overrides.
-- `register_behaviour(owner, name, profile)` accepts a nonempty selection of
-  `navigation`, `retries`, first-step `squad`, attack-step `tactics` and a
-  registered `species` name. `get_behaviour(owner, name)` returns `profile`.
-  Set `behaviour` on the order plan. Each explicit step setting replaces the
-  corresponding default. The species restricts membership at planning time and
-  supplies default tactical roles. Existing plans keep their resolved settings.
-- Possible errors include `invalid_owner`, `invalid_name`, `catalog_limit`,
-  `invalid_species`, `unknown_species`, `species_unavailable`, `species_mismatch`,
-  `invalid_behaviour`, `unknown_behaviour` and `behaviour_unavailable`.
+| Call | Purpose |
+| --- | --- |
+| `register_species(owner, name, members)` | Map 1–16 unit prototypes to [classification overrides](#creature-classification), for example `{["small-biter"] = {role = "guard"}}`. The registration name supplies the species. |
+| `get_species(owner, name)` | Read `members` with current prototype data and overrides. |
+| `register_behaviour(owner, name, profile)` | Supply at least one of `navigation`, `retries`, first-step `squad`, attack-step `tactics` or a registered `species` name. |
+| `get_behaviour(owner, name)` | Read the saved `profile`. |
 
-Set `notify = true` on a plan to receive the public `bug-api-operation-changed`
-event via `script.on_event`. Filter by `owner` and `id`. The event also carries
-`changed` (tick), `phase`, `step`, `cycle` and an optional final `reason`.
-Events report scheduling, withdrawal, observed phase changes and final states.
-Several transitions can occur between checks. Read `get_operation` for current
-state. Up to 16 notifications dispatch every three ticks. A full 256-entry queue
-drops new entries. Inspect `pending_notifications` and `missed_notifications`
-in `get_status()`. Non-boolean values return `invalid_notify`.
+Use 1–64 letters, digits, dots, underscores or hyphens for names. Pass `false` as the final
+registration argument to remove an entry. Removing the owner clears its catalogue.
+
+Set `behaviour` on the order plan. Explicit step options replace matching defaults.
+Species restricts membership at planning time and supplies default tactical roles.
+Existing plans keep their resolved settings.
+
+Registration and lookup can return `invalid_owner`, `invalid_name`, `catalog_limit`,
+`invalid_species`, `unknown_species`, `species_unavailable`, `species_mismatch`,
+`invalid_behaviour`, `unknown_behaviour` or `behaviour_unavailable`.
+
+### Operation events
+
+Set `notify = true` on the plan and subscribe to `bug-api-operation-changed` with `script.on_event`.
+Filter by **both `owner` and `id`**. Each event includes `changed` (tick), `phase`, `step`,
+`cycle` and an optional final `reason`. A non-boolean `notify` returns `invalid_notify`.
+
+Events report scheduling, withdrawal, observed phase changes and final states. Multiple transitions
+can occur between checks. Up to 16 notifications dispatch every three ticks. A full 256-entry
+queue drops new entries. Monitor `pending_notifications` and `missed_notifications` in `get_status()`.
+Reconcile with `get_operation` when you need the current state.
 
 ### Regional memory
 
-Check `regional_memory` and opt in per order with `intelligence = {scope = "team"}`.
-Use `squad` for that operation alone, `colony` with a named `colony`, or
-`allies` with the other force's name in `ally`. Both sides must select the
-same pair and maintain mutual friendship. The owner, surface and optional
-`visible_to` force separate channels. If specified, that force must have the
-chunk charted. Hidden surfaces are excluded. Invalid options return
-`invalid_intelligence`. Regions store observed activity for 1,800 ticks with
-linear decay and a global cap of 256 chunks. Expired records are ignored
-immediately and swept in batches. See `orders.intelligence` for scope, samples
-and reads, and `get_status().memory_regions` for allocated records.
+Check `regional_memory` before adding `intelligence = {scope = "team"}` to an order.
+The owner, surface and optional `visible_to` force isolate observations. If supplied, that force
+must have charted the chunk. Hidden surfaces are excluded.
+
+| Scope | Who can reuse observations |
+| --- | --- |
+| `squad` | This operation only. |
+| `colony` | Orders with the same named `colony`. |
+| `team` | Orders for the same source force. |
+| `allies` | The pair specified through `ally`. Both forces must opt into the same pair and remain mutual friends. |
+
+Observations decay linearly over 1,800 ticks with a global cap of 256 chunks. Expired records
+are ignored immediately and swept in batches. Invalid options return `invalid_intelligence`.
+Inspect `orders.intelligence` for scope, samples and reads, and `get_status().memory_regions` for allocated records.
 
 Regional routes with memory enabled can reuse directions from a nearby path
 to the same destination. The planner tests every segment again. It can keep
@@ -729,9 +849,14 @@ available if the planner cannot find an alternative within its budget.
 
 ## Team policies
 
-A team policy applies to **one source force across all surfaces**. It reserves
-that force's Bug API commands for one integrating mod. Other teams keep their
-existing behaviour. Configure it before reserving units.
+A policy reserves Bug API command access for **one integrating mod per source force across all surfaces**.
+Configure it before reserving units. Other forces keep their existing behaviour.
+
+The example below lets members of the existing `player` force move bugs on one surface.
+It sets a 30-second source cooldown and a 60-second sender cooldown at 60 UPS. Other sources remain available.
+
+<details>
+<summary><strong>Lua example and team policy settings</strong></summary>
 
 ```lua
 local function configure_team(source, surface)
@@ -744,10 +869,6 @@ local function configure_team(source, surface)
 end
 ```
 
-Here each player on the existing `player` team may move bugs on the selected
-surface. A command blocks everyone from ordering that source for 30 seconds
-and its sender for 60 seconds at 60 UPS. Other sources can still receive orders.
-
 | Setting | Behaviour |
 | --- | --- |
 | `teams`, `surfaces` | Up to 64 existing names each. Empty teams permit no players. Empty surfaces allow all surfaces. |
@@ -759,37 +880,36 @@ and its sender for 60 seconds at 60 UPS. Other sources can still receive orders.
 | `protected_names`, `protected_ids` | Exclude up to 64 unit prototype names and 256 unit numbers, including replacements. Existing native groups remain excluded. |
 | `cooldown`, `player_cooldown`, `global_cooldown` | Each defaults to 0. Set up to 216,000 ticks for the source, player on that source or shared pool of all sources with a positive global setting. |
 
-Use `get_team_status(owner, force, player_index)` for `managed`, `operations`,
-`capacity` and the earliest `ready_tick`. The player argument is optional.
-Managed teams also report `max_units`, `max_active`, `max_reserved`, `admins_only`,
-`allow_move`, `allow_attack`, `allow_automation` and `allow_expansion`. These describe
-the policy. Use a preview with the actual player and surface to check a specific
-request.
+</details>
 
-An accepted dispatch starts the cooldown. For future orders, the cooldown
-counts from the scheduled start. Cancellation and withdrawal do not refund it. A batch cannot consume
-the same active cooldown twice. Recalls remain available.
+**Check access** · `get_team_status(owner, force, player_index)` returns `managed`, `operations`,
+`capacity` and the earliest `ready_tick`. The player argument is optional. Managed forces also
+report unit and operation limits, admin restrictions and command grants. Preview with the real
+player and surface to check a particular request.
 
-Use `set_team_policy(owner, force, options)` to replace a policy. Identical settings
-keep existing operations. Changed permissions, disconnects, team changes or
-lost admin rights end affected work at the next check. Pass `false` to remove
-the policy and restore ordinary API access. Installing the first policy on a
-busy source returns `team_busy`. Supply the actual event player index. Your
-integration must authorise configuration, bind operation IDs to their callers
-and enforce visibility. Mod names are cooperative identifiers.
+**Cooldowns** · Accepted dispatch starts the cooldown. For future work it counts from the scheduled
+start. Cancellation and withdrawal do not refund it. A batch cannot use the same active cooldown
+twice. Recalls remain available.
 
-Surface permissions follow the original surface when it is renamed. Use its new
-name for subsequent calls. A different surface with the old name needs its own grant.
+**Change policy** · Call `set_team_policy(owner, force, options)` to replace a policy.
+Identical settings preserve operations. Changed permissions, disconnects, team changes or loss
+of admin rights end affected work at the next check. Pass `false` to restore ordinary API access.
+A first policy on a busy source returns `team_busy`.
+
+Surface grants follow the original surface through a rename. Use its current name for subsequent calls.
+Reusing an old name on a different surface does not transfer the grant.
 
 ## Evolution
 
-Since 1.3.0, `taper` (0–1, default 0) gradually reduces timed and pollution growth
-near the upper bound, or decay near the lower bound. Nest losses remain independent.
-Use `invalid_taper` to detect an out-of-range value.
+> [!CAUTION]
+> `set_evolution(owner, force, surface, options)` writes the **actual evolution value** for that
+> force and surface. Use existing names and a single controller. Its next update can overwrite
+> intervening changes made by Factorio or another mod.
 
-Call `set_evolution(owner, force, surface, options)` with existing names. This
-controls the actual evolution value of that pair. Assign only one evolution
-controller to a pair. An update replaces any intervening engine or script changes.
+Pass `false` in place of the options to stop managed updates. Factorio continues from the current value.
+
+<details>
+<summary><strong>Evolution settings, sample rates and tapering</strong></summary>
 
 | Setting | Behaviour |
 | --- | --- |
@@ -798,25 +918,24 @@ controller to a pair. An update replaces any intervening engine or script change
 | `per_pollution`, `position` | Multiply a single sampled chunk's pollution by the rate per minute. A nonzero rate requires a position. |
 | `per_nest_lost` | Change per unit-spawner death on that team and surface since the last update. Silent removal does not count. |
 | `interval` | Minimum gap of 60–216,000 ticks. Default 300. |
+| `taper` | 0–1, default 0. Since 1.3.0, slows timed and pollution growth near the upper bound or decay near the lower bound. Nest losses stay independent. An out-of-range value returns `invalid_taper`. |
 
 Rates default to zero and each accepts −1 to 1. For example,
 `{minimum = 0.1, maximum = 0.7, per_minute = 0.002, per_nest_lost = 0.01}`
 adds 0.002 each minute and 0.01 per lost nest. The bounds apply when the API
-writes. Native evolution can drift between checks. Pass `false` to stop writes
-and let Factorio continue from the current value.
+writes. Native evolution can drift between checks.
+
+</details>
 
 ## Expansion
 
-Since 1.3.0, optional integer gates `min_population` and `min_pollution` (0–1,000,000)
-and `min_evolution` (0–100 percent) default to zero. Population uses the local
-limit radius and must stay below the upper limit. Pollution is sampled at the origin.
-Checks run before dispatch and settlement. Inspect `low_population`, `low_pollution`
-and `low_evolution` for unmet conditions. Invalid fields return `invalid_<field>`.
+Call `set_expansion(owner, force, surface, options)` with `origin = {x = ..., y = ...}` within two
+tiles of an existing source nest and a spawner prototype such as `spawner = "biter-spawner"`.
+**Successful settlement consumes one recruit** to create the new spawner. Survivors are released.
+Native spawning and expansion continue independently. No profile is installed automatically.
 
-Call `set_expansion(owner, force, surface, options)` to send independent groups
-from one existing nest. Provide `origin = {x = ..., y = ...}` within two tiles
-of the source nest and a unit-spawner prototype such as `spawner = "biter-spawner"`.
-Only enable this for a force whose units may be spent on new nests.
+<details>
+<summary><strong>Expansion settings</strong> · distances, capacity, recruitment and environmental conditions</summary>
 
 | Setting | Behaviour |
 | --- | --- |
@@ -831,81 +950,82 @@ Only enable this for a force whose units may be spent on new nests.
 | `population_limit` | Block attempts at 1–1,000,000 matching units near the origin. Default 1,000. |
 | `colony_limit` | Block attempts at 1–1,000 same-force nests near the site. Default 10. |
 | `limit_radius` | Local counting radius for both thresholds. Default 128 tiles, range 16–512. |
+| `min_population`, `min_pollution` | Integer 0–1,000,000 each. Population uses the local limit radius. Pollution is measured at the origin. |
+| `min_evolution` | Integer 0–100 percent. |
 
-On a managed team, setup checks the permitted surfaces and the requested maximum
-against the team limits. An invalid configuration returns `surface_denied`,
-`unit_limit` or `team_limit` without replacing a valid profile. Temporary capacity
-and cooldown checks still run at dispatch.
+The three minimums default to zero and are available since 1.3.0. Population must also stay below
+the upper limit. Inspect `low_population`, `low_pollution` or `low_evolution` when a threshold blocks
+settlement. Invalid values return `invalid_<field>`.
 
-Construction requires generated terrain, a clear site and eligible arrivals.
-Checks run at dispatch and again before building. Success converts one recruited
-unit into one spawner. Survivors are released. Native spawning and expansion
-continue independently. These thresholds only gate Bug API expeditions.
+</details>
 
-Use `get_profile(owner, force, surface)` for `current`, `evolution` and `expansion`.
-Check `pending` for the operation ID, `reason` for the last outcome and `built`
-for successful settlements. Cancel or recall pending work before editing a busy
-profile. Pass `false` to disable future attempts. Reapply expansion after changing
-its team policy. Existing nests stay in the world.
+A managed team's surface and capacity limits apply at setup. An invalid profile returns
+`surface_denied`, `unit_limit` or `team_limit` without replacing a valid profile. Temporary capacity
+and cooldowns are checked at dispatch. Construction requires generated terrain, a clear site and
+eligible arrivals. The API checks conditions at dispatch and again before building.
 
-Up to 30 force/surface pairs share a round-robin schedule. One pair is checked
-every two ticks while profiles exist. Intervals can run up to one rotation late.
-No profiles are installed automatically.
+Use `get_profile(owner, force, surface)` to read `current`, `evolution` and `expansion`.
+Inspect `pending` for the operation ID, `reason` for the last outcome and `built` for successful
+settlements. Cancel or recall pending work before editing a busy profile. Pass `false` to disable
+future attempts. Reapply expansion after a policy change. Existing nests remain.
+
+Up to 30 force and surface pairs share a round-robin schedule. One pair is checked every two
+ticks while profiles exist. Intervals can run up to one rotation late.
 
 ## Integration diagnostics
 
-Use `get_diagnostics(owner)` for a snapshot of your integration. The supplied
-mod name must be active or the call returns `invalid_owner`. Results include
-`tick`, `active`, `members`, `waiting` (queued or scheduled), `detached`,
-`searches`, `cache_hits`, `repairs`, `rejoined`, `avoided` and the number of
-registered `species` and `behaviours`. Movement counters cover current legs
-only. The call does not check or change orders. Use `get_status()` for shared
-totals. Keep polling infrequent and use events for mission transitions.
+| Scope | Call | What to inspect |
+| --- | --- | --- |
+| One mission | `get_operation(owner, id)` | State, current leg, roster, losses and final reason. |
+| Your integration | `get_diagnostics(owner)` | Active work, waits, route repairs and registered profiles. |
+| All integrations | `get_status()` | Shared capacity, operations by state, history, caches and event backlog. |
 
-## Operation lifecycle
+`get_diagnostics` requires an active mod name or returns `invalid_owner`. It reads counters without
+checking or changing orders. Movement counters describe **current legs only**. Poll sparingly and
+use [events](#operation-events) for transitions.
 
-| Call | What it does |
-| --- | --- |
-| `preview_swarm(request)` | Returns `eligible`, proposed `unit_ids` and `truncated` without registering or reserving bugs. |
-| `reserve_swarm(request)` | Reserves immediately or returns an error. |
-| `queue_swarm(request)` | Waits for availability. A successful call starts in `queued`. |
-| `get_operation(owner, id)` | Checks current eligibility and returns the active or recently finished record. |
-| `list_operations(owner)` | Returns active `operations` in ID order. |
-| `suspend_operation(owner, id)` | Releases all members while retaining the request and deadline. |
-| `resume_operation(owner, id)` | Queues a fresh attempt. Area requests may select different members. |
-| `complete_operation(owner, id)` | Marks a reserved operation complete and releases the bugs. |
-| `cancel_operation(owner, id)` | Ends any active request and releases its bugs. |
-| `get_status()` | Returns tick, counts by state, reserved and tracked unit totals and history size. |
-
-A successful single-operation call returns `result.operation`. Read its `id`, `state`,
-`unit_ids`, `count`, `created` and `expires`. The `reserved`, `scheduled` and `moving` states hold bugs. Other active
-states are `queued` and `suspended`. Finished records have a `finished` tick, final state
-(`completed`, `cancelled`, `expired`, `merged` or `failed`) and, where applicable, a `reason`.
-Historical IDs refer to the former selection.
+- **Work** · `tick`, `active`, `members`, `waiting` (queued or scheduled) and `detached`.
+- **Navigation** · `searches`, `cache_hits`, `repairs`, `rejoined` and `avoided`.
+- **Catalogue** · `species` and `behaviours`.
 
 ## Limits and errors
 
-- The save holds up to 64 active operations and the last 64 finished records across
-  all integrations. Up to four queue attempts run every ten ticks. The oldest attempt
-  goes first, then priority, then operation ID. Immediate requests bypass the queue.
-- By default, losing a member or its availability ends the reservation. Background
-  checks are staggered over ten ticks. A missing integration, force, surface or
-  prototype can also end a request. Upgrades retain 0.1.0 unit IDs, 0.2.0 reservations,
-  0.3.0 routes, 0.4.0 swarm policies, 0.5.0 orders and team profiles from 0.6.0 and 0.7.0.
+| Shared resource | Limit across integrations |
+| --- | --- |
+| Operations | 64 active and 64 recent final records. Up to 100 members per group. |
+| Recruitment queue | Four attempts every ten ticks. Oldest attempt first, then priority and operation ID. Immediate requests bypass the queue. |
+| Movement | Four starts or route changes per tick. Scheduled launches also share a 160-member budget per tick. |
+| Notifications | 256 pending. Up to 16 dispatched every three ticks. |
+| Colony profiles | 30 force and surface pairs. One pair checked every two ticks. |
+
+### Common failures
+
+| Error or reason | What to do |
+| --- | --- |
+| `insufficient_units` | Check `preview_swarm`, the minimum and the defenders left behind. Reduce the minimum or queue a request. |
+| `unit_busy` | A unit took another job. Recruit farther from combat and check wander settings. |
+| `below_minimum` | Too few members survived. Inspect the roster and survival threshold. |
+| `operation_limit` | Finish or cancel unused operations before reserving more. |
+| `movement_limit`, `operation_busy` | Retry on a later tick after checking state. A group event may interrupt a roster change. |
+| `blocked_destination`, `stalled` | Inspect clearance, arrival counts and retries. Consider a flexible approach. |
+| `travel_timeout` | The approach exceeded its allowance. Inspect the failed step and distinguish its timer from the return deadline. |
+| `control_changed` | Another command took over. Leave the new controller in charge. |
+| `operation_not_found` | Verify the owner and ID. Older results may already have left the shared history. |
+
+Background checks are staggered over ten ticks. A removed integration, force, surface or prototype
+can end work. Automatic route changes wait for a free slot. A blocked manual recall leaves the
+existing route in place and consumes no movement slot.
+
+<details>
+<summary><strong>Error reference</strong> · requests, scheduling, movement, ownership and settlement</summary>
+
 - For `invalid_split`, use a non-empty subset of unique member IDs or a smaller
   positive integer. For `incompatible_swarms`, check both IDs and scopes. For
   `too_far`, check centre distance. A combined group above 100 returns `invalid_size`.
 - Check policy settings for `invalid_min_survivors`, `invalid_replacements`,
   `invalid_radius` or `invalid_leave`. Disable an existing policy for `policy_active`.
   The terminal reason `below_minimum` means too few members survived.
-- Up to four movement starts or route changes can run per tick across all mods.
-  Scheduled launches also share a 160-member budget per tick. Large orders
-  queue in order of start tick and operation ID. For
-  `movement_limit` or `operation_busy`, try again on a later tick. Group event
-  handlers can receive `operation_busy` while the API is changing membership.
-  Automatic route changes wait for a free slot. A blocked manual recall leaves the
-  existing route in place and does not use a movement slot.
-  Check for `not_moving`, `movement_active` or `already_returning`.
+- Movement state errors include `not_moving`, `movement_active` and `already_returning`.
 - Scheduling errors include `invalid_batch`, `invalid_start`, `not_scheduled`,
   `invalid_orders`, `invalid_steps`, `invalid_step`, `invalid_action`, `invalid_duration`,
   `invalid_attack_radius`, `invalid_arrival`, `invalid_cycles`, `invalid_recall` and
@@ -923,7 +1043,6 @@ Historical IDs refer to the former selection.
   `operation_ended`, `not_reserved` or `not_suspended`.
 - Reasons include `unit_removed`, `unit_busy`, `scope_changed`, `unit_not_found`, `timeout`,
   `owner_removed`, `force_removed`, `surface_removed` and `prototype_removed`.
-
 - Team checks can return `policy_owner`, `policy_required`, `team_busy`, `policy_changed`,
   `player_denied`, `invalid_player`, `automation_denied`, `surface_denied`, `command_denied`,
   `cooldown`, `unit_protected`, `unit_limit` or `team_limit`.
@@ -933,26 +1052,42 @@ Historical IDs refer to the former selection.
   `origin_lost`, `protected_area`, `colony_limit`, `population_limit`, `nest_spacing`,
   `site_blocked`, `settler_unavailable` and `recalled`.
 
-**Ownership is cooperative.** The caller supplies its mod name. Bug API checks it
-against active mods but cannot authenticate the caller from that string. Enforce
-permissions and map visibility in the mod that handles player input.
+</details>
+
+## Upgrades and recovery
+
+1. Back up the original save and its exact mod versions. Update the server and all clients together.
+2. Verify [interface compatibility](#compatibility) after the configuration change. Check existing work with `list_operations(script.mod_name)`.
+3. Reconcile your stored IDs with active and recently finished records. Missing owners, forces, surfaces or units can end an operation.
+4. For rollback, restore the original save and matching mods together. Keep the upgraded save separate.
+
+<details>
+<summary><strong>Migration history and 2.0.0 test coverage</strong></summary>
+
+Upgrades retain unit IDs from 0.1.0, reservations from 0.2.0, routes from 0.3.0, swarm policies
+from 0.4.0, plans from 0.5.0 and team profiles from 0.6.0 and 0.7.0. Since 1.0.2, configuration
+changes rebuild reservation locks from active operations. Unknown save formats and conflicting
+ownership stop migration to protect the original data.
+
+The 2.0.0 package passed 45 scenarios on Factorio 2.1.25 and direct upgrades from 21 archived
+versions. Original saves reopened with their matching 1.3.1 and 1.9.0 builds. Targeting tests covered
+a creature restricted to one prototype, a mixed squad losing its only compatible attacker and a
+separate combat mod. Check your own prototypes, collision rules and player permissions on a copy.
+
+</details>
 
 ## Planned feature · Interplanetary transport
 
-An optional Space Age integration would let other mods send bugs between planets without requiring Bug Manager. This feature is still in the design stage.
-
-1. **Pack** eligible bugs into a cargo item with a unique shipment ID. Record each bug's type, team and health.
-2. **Transport** the shipment by rocket to a space platform, then drop it to the destination planet by cargo pod.
-3. **Release** the bugs when the calling mod requests it. If there isn't enough room, keep the shipment packed so the mod can retry.
-
-Developers would choose which bugs can travel, set shipment limits and check delivery status. Each shipment must survive save and reload and allow only one successful release. Installing Bug API alone would never move bugs or require Space Age.
+**Design only.** The proposed Space Age integration would pack eligible creatures into a shipment
+with a unique ID, preserve their type, force and health across rocket and cargo pod travel, then
+release them once at a suitable destination. The calling mod would control eligibility, capacity
+and delivery. Bug API 2.0.0 has no transport calls.
 
 ## Reuse and credit
 
-I'm building Bug API for Bug Manager and the wider Factorio modding community. You're welcome to use it independently, adapt the code or publish a fork without asking me first.
+Built by **Killerdash117** for [Bug Manager](https://github.com/Killerdash445/Bug-Manager) and independent Factorio mods.
+You can use Bug API as a dependency, adapt the code or publish a fork under the [MIT licence](LICENSE).
+Keep the copyright and permission notices with copies or substantial portions of the code.
+A link to [Bug API](https://github.com/Killerdash445/BUG-API) is appreciated.
 
-**Copying or bundling code?** Keep the copyright and permission notices with all copies or substantial portions of Bug API. The easiest way is to include the [MIT licence file](LICENSE).
-
-**Using Bug API as a dependency?** A credit in your README or Mod Portal description is optional and helps other modders find the API.
-
-> Built with [Bug API](https://github.com/Killerdash445/BUG-API), created by **Killerdash117**.
+[Source](bug-api/) · [Version and dependencies](bug-api/info.json) · [Changelog](bug-api/changelog.txt) · [Back to quick start](#quick-start)
