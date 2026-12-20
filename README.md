@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json">Release candidate <strong>2.0.0</strong></a>
+  <a href="bug-api/info.json">Version <strong>2.0.0</strong></a>
   &nbsp;·&nbsp; Factorio <strong>2.1.25</strong>
   &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a>
   &nbsp;·&nbsp; <a href="bug-api/changelog.txt">Changelog</a>
@@ -95,10 +95,12 @@ Unknown save formats and conflicting ownership stop migration to protect the ori
 Keep a backup and the matching mod versions. Check `api_version` and the methods you use
 after a configuration change. Pause dependent features if the contract is unavailable.
 
-**2.0.0 release candidate** · The packaged library passed 44 scenarios on
+**2.0.0 checks** · The packaged library passed 45 scenarios on
 Factorio 2.1.25 and upgrade checks from 21 archived versions. Restoring the
 original saves with their matching 1.3.1 and 1.9.0 builds also passed. Test
 your own unit types, collision rules and player permissions on a copy first.
+The targeting checks cover a creature restricted to one target prototype,
+a mixed squad losing its only compatible attacker and a separate combat mod.
 
 Use the documented remote interface. Internal Lua modules moved in 2.0.0.
 If an integration imports private files directly, replace those imports before
