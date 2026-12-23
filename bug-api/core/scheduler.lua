@@ -8,6 +8,17 @@ local events = require("behaviour.events")
 local memory = require("intelligence.memory")
 local limits = recruitment.limits
 local scheduler = {}
+local objectives = require("objectives.lifecycle")
+
+function scheduler.allocate(count)
+  local swarm = storage.swarm
+  if swarm.departure_tick ~= game.tick then
+    swarm.departure_tick, swarm.departures = game.tick, 0
+  end
+  if swarm.departures + count > limits.max_scheduled_members_per_tick then return false end
+  swarm.departures = swarm.departures + count
+  return true
+end
 
 local function earlier(a, b)
   if a.last_attempt ~= b.last_attempt then
@@ -43,7 +54,6 @@ local function reinforce(first, check, finish)
 end
 
 local function launch(due, check, finish)
-  local budget = limits.max_scheduled_members_per_tick
   table.sort(due, function(a, b)
     if a.start ~= b.start then
       return a.start < b.start
@@ -57,11 +67,8 @@ local function launch(due, check, finish)
     local entry = due[i]
     local job = storage.swarm.active[entry.id]
     if job and job.orders == entry then
-      if #job.members > budget then
-        break
-      end
-      budget = budget - #job.members
-      if not check(job) then
+      if not scheduler.allocate(#job.members) then break end
+      if not check(job) and not entry.wait_for_combat then
         local err = orders.depart(job)
         if err == "movement_limit" then
           break
@@ -85,16 +92,18 @@ function scheduler.run(event, expired, check, claim, finish)
   for _, job in pairs(storage.swarm.active) do
     if expired(job) then
       finish(job, "expired", "timeout")
-    elseif job.state == "scheduled" and job.orders.start <= event.tick then
+    elseif job.state == "scheduled" and job.orders.start <= event.tick
+      and (job.orders.wait_for_combat or 0) <= event.tick then
       starts = starts or {}
       starts[#starts + 1] = job.orders
     elseif job.state == "queued" and phase == 0 then
       waiting = waiting or {}
       waiting[#waiting + 1] = job
-    elseif job.id % limits.interval == phase then
+    elseif job.id % limits.interval == phase
+      and not (job.state == "scheduled" and job.orders.wait_for_combat) then
       if not check(job) and job.route then
         if job.orders and job.orders.memory then memory.record(job) end
-        local state, reason = orders.step(job)
+        local state, reason = objectives.step(job)
         if state then
           finish(job, state, reason)
         elseif job.orders and job.orders.notify then

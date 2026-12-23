@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 3.0.0
+Date: 2026-12-23
+  Features:
+    - Add objective previews, immediate dispatch, target assaults, sector sweeps and personal escorts.
+    - Report eligibility, reserve and activity counts separately in radius previews.
+  Compatibility:
+    - The v1 interface and existing low-level orders remain available.
+---------------------------------------------------------------------------------------------------
 Version: 2.0.0
 Date: 2026-12-19
   Features:

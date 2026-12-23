@@ -200,7 +200,7 @@ function orders.summary(plan)
   end
   local step = plan.steps[plan.index]
   return {
-    home_radius = plan.home_radius,
+    home_radius = plan.home_radius, wait_for_combat = plan.wait_for_combat,
     behaviour = plan.behaviour, intelligence = memory.summary(plan.memory),
     phase = plan.phase, start = plan.start, started = plan.started, deadline = plan.deadline,
     step = plan.index, steps = #plan.steps, cycle = plan.cycle, cycles = plan.cycles,

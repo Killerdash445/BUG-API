@@ -208,7 +208,8 @@ local function visible(observer, unit)
 end
 
 function resilience.refill(job)
-  if job.policy.observer and job.route and job.route.index == job.route.home_index then
+  if (job.policy.observer or job.objective) and job.route
+    and job.route.index == job.route.home_index then
     job.policy.due = nil
     return
   end
@@ -230,7 +231,8 @@ function resilience.refill(job)
     },
   }
   p.searches, p.truncated = p.searches + 1, truncated
-  p.cooldown = game.tick + limits.replacement_interval
+  local interval = job.objective and job.objective.refill_interval or limits.replacement_interval
+  p.cooldown = game.tick + interval
   local added = 0
   for _, member in ipairs(selected) do
     local unit = member.unit

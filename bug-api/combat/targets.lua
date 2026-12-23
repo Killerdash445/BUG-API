@@ -114,4 +114,8 @@ function targets.choose(job, step, style)
   return best, threat, best and categories[best.type]
 end
 
+targets.hostile = hostile
+targets.categories = categories
+targets.types = types
+
 return targets

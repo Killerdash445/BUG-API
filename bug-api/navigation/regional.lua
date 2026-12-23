@@ -337,6 +337,23 @@ local function repair(job, center, r)
   return r.guide and r.target
 end
 
+local function yielding(r, center)
+  if not r.defer_guide or r.guide then return false end
+  local elapsed = game.tick - r.progress_tick
+  if elapsed >= math.min(180, r.stall_ticks) and (not r.last_motion_tick
+    or game.tick - r.last_motion_tick >= 90) then
+    r.defer_guide = nil
+    return false
+  end
+  if not r.corridor then return true end
+  local point = r.corridor[1]
+  if point and distance(center, r.target) <= distance(point, r.target) then
+    r.regional, r.corridor, r.planned_types = "native", nil, nil
+    r.defer_guide = nil
+  end
+  return true
+end
+
 function regional.poll(job, center)
   local r = job.route
   local intel = job.orders and job.orders.memory
@@ -346,8 +363,12 @@ function regional.poll(job, center)
     return r.guide and r.target
   end
   if not r.regional and r.used == 0 and not r.home_index then
+    if #job.members > 48 and table_size(storage.swarm.active) > 4 then
+      r.defer_guide = true
+    end
     start(job, center, r)
   end
+  if yielding(r, center) then return end
   if r.regional == "direct" or r.regional == "arriving" then
     if obstructed(job, r, center) then
       return repair(job, center, r)

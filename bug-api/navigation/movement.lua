@@ -414,6 +414,28 @@ function movement.redirect(job, route)
   send(job, 1, route.target, false)
 end
 
+function movement.focus(job, target)
+  local r = job.route
+  if r.activity == "tactics" and r.focus == target and r.group.has_command then return true end
+  if not take_slot() then return false end
+  if r.parts then
+    local reason = squads.unite(job, movement.add_member)
+    if reason then return false, reason end
+  end
+  routes.cancel_check(r)
+  local_path.cancel(r)
+  regional.cancel(r)
+  r.gathering, r.guide, r.depart_at = false, nil, nil
+  r.focus, r.point, r.activity = target, nil, "tactics"
+  r.commands = r.commands + 1
+  r.group.set_command{
+    type = target and defines.command.attack or defines.command.stop,
+    target = target, distraction = defines.distraction.none,
+  }
+  if r.group.valid then r.group.start_moving() end
+  return true
+end
+
 function movement.activity(job, step)
   if not take_slot() then
     return false

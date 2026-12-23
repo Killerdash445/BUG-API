@@ -149,26 +149,30 @@ function recruitment.configuration_error(spec)
   end
 end
 
-local function eligible(unit, spec)
+local function eligible(unit, spec, allow_distraction)
   if not unit.valid or not unit.active then
-    return false
+    return false, "inactive"
   end
   local controller = unit.commandable
   local activity = query.activity(unit, controller)
   if activity == "idle" then
     return true
   end
-  if not spec.allow_wander or activity ~= "commanded" then
-    return false
+  if allow_distraction and activity == "distracted" and not controller.parent_group then
+    activity = "commanded"
+  end
+  if activity ~= "commanded" then
+    return false, activity
   end
   local order = controller.command
   if spec.single_wander and order and order.type == defines.command.compound
     and order.commands and #order.commands == 1 then
     order = order.commands[1]
   end
-  return order and order.type == defines.command.wander and order.radius == 10
+  local wander = order and order.type == defines.command.wander and order.radius == 10
     and order.distraction == defines.distraction.by_enemy and not order.wander_in_group
     and not order.ticks_to_wait and not order.destination
+  return spec.allow_wander and wander, wander and "wandering" or activity
 end
 
 local function by_id(spec)
@@ -198,7 +202,14 @@ function recruitment.nearest(a, b)
   return a.distance < b.distance
 end
 
-function recruitment.available(spec, skip_count)
+local function exclusion(unit, spec, locks)
+  if locks[unit.unit_number] then return "assigned" end
+  if policy.protected(spec, unit) then return "protected" end
+  local allowed, reason = eligible(unit, spec)
+  if not allowed then return reason end
+end
+
+function recruitment.available(spec, skip_count, report, assess)
   if spec.ids then
     return by_id(spec)
   end
@@ -213,14 +224,28 @@ function recruitment.available(spec, skip_count)
       return {}, nil, #matches > query.max_results
     end
     local unit = matches[i]
-    local id = unit.unit_number
-    if not locks[id] and not policy.protected(spec, unit) and eligible(unit, spec) then
-      candidates[#candidates + 1] = {
-        id = id, unit = unit, distance = query.distance_squared(unit.position, filter.position),
+    local reason = exclusion(unit, spec, locks)
+    local candidate
+    if not reason then
+      candidate = {
+        id = unit.unit_number, unit = unit,
+        distance = query.distance_squared(unit.position, filter.position),
       }
+      if assess then reason = assess(candidate) end
+    end
+    if not reason then
+      candidates[#candidates + 1] = candidate
+    elseif report then
+      report[reason] = (report[reason] or 0) + 1
     end
   end
   local count = math.min(#candidates - spec.leave, spec.max_units)
+  if report then
+    report.nearby, report.eligible = size, #candidates
+    report.defenders = math.min(spec.leave, #candidates)
+    report.available = #candidates - report.defenders
+    report.limit = spec.max_units
+  end
   local selected = {}
   if count >= spec.min_units then
     table.sort(candidates, recruitment.nearest)
@@ -239,6 +264,25 @@ function recruitment.member_issue(unit, spec)
   elseif not eligible(unit, spec) then
     return "unit_busy"
   end
+end
+
+function recruitment.wait_for_combat(job)
+  local plan, spec = job.orders, job.spec
+  if job.route or not plan or spec.ids or not spec.single_wander or not job.policy
+    or not job.policy.release_stragglers or game.tick >= plan.start + 600 then return false end
+  local distracted = false
+  for _, unit in ipairs(job.members) do
+    if not unit.valid or unit.force ~= spec.force or unit.surface ~= spec.surface
+      or not eligible(unit, spec, true) then return false end
+    if unit.commandable.distraction_command then distracted = true end
+  end
+  if distracted then
+    if not plan.wait_for_combat or plan.wait_for_combat <= game.tick then
+      plan.wait_for_combat = math.min(plan.start + 600, game.tick + 30)
+    end
+    return true
+  end
+  return false
 end
 
 function recruitment.member_error(job)

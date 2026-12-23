@@ -33,6 +33,8 @@ function api.get_capabilities(requested)
     features = features,
     release_stragglers = true,
     adaptive_travel = true,
+    objectives = {priority = true, area = true, escort = true},
+    recruitment_breakdown = true,
     squad_departure = true,
     tactical_combat = true,
     regional_memory = true,

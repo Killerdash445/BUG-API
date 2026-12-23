@@ -154,4 +154,6 @@ function tactics.owns(route, command)
   return command.type == defines.command.stop
 end
 
+tactics.composition = composition
+
 return tactics

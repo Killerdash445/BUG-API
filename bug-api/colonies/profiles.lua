@@ -2,6 +2,7 @@ local query = require("core.query")
 local policy = require("permissions.policy")
 local expansion = require("colonies.expansion")
 local operations = require("core.operations")
+local events = require("behaviour.events")
 local profiles = {api = {}}
 local api = profiles.api
 local failure = query.failure
@@ -71,21 +72,6 @@ local function update(profile, e)
   profile.force.set_evolution_factor(e.value, profile.surface)
 end
 
-local function died(event)
-  local entity = event.entity
-  if not entity.valid then
-    return
-  end
-  for _, profile in ipairs(storage.management.profiles) do
-    local e = profile.evolution
-    if e and e.per_nest_lost ~= 0 and profile.force == entity.force
-      and profile.surface == entity.surface then
-      e.losses = e.losses + 1
-      return
-    end
-  end
-end
-
 local function valid(p)
   return p.force.valid and p.surface.valid and policy.owner(p.owner)
     and p.force.index == p.force_id and p.surface.index == p.surface_id
@@ -119,17 +105,7 @@ function profiles.bind()
   local state = storage.management
   local active = state and state.profiles and #state.profiles > 0
   script.on_nth_tick(2, active and tick or nil)
-  if active then
-    for _, p in ipairs(state.profiles) do
-      if p.evolution and p.evolution.per_nest_lost ~= 0 then
-        script.on_event(defines.events.on_entity_died, died, {
-          {filter = "type", type = "unit-spawner"},
-        })
-        return
-      end
-    end
-  end
-  script.on_event(defines.events.on_entity_died, nil)
+  events.bind_deaths()
 end
 
 function profiles.configure()

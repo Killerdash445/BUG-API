@@ -15,6 +15,7 @@ local expansion = require("colonies.expansion")
 local limits = recruitment.limits
 local api = {}
 local operations = {api = api, limits = limits}
+local objectives = require("objectives.lifecycle")
 local failure = query.failure
 
 local function snapshot(job)
@@ -25,7 +26,7 @@ local function snapshot(job)
     force = spec.force_name, created = job.created,
     surface = spec.surface.valid and spec.surface.name or spec.surface_name,
     expires = job.expires, unit_ids = job.unit_ids, count = #job.unit_ids,
-    orders = orders.summary(job.orders),
+    orders = orders.summary(job.orders), objective = objectives.summary(job),
     settlement = job.expedition and job.expedition.site,
     merged_into = job.merged_into, resilience = resilience.summary(job.policy),
     truncated = job.truncated, movement = movement.summary(job.route),
@@ -52,6 +53,7 @@ local function finish(job, state, reason)
   local_path.cancel(job.route)
   regional.cancel(job.route)
   local record = snapshot(job)
+  objectives.track(job, false)
   job.launching = true
   if job.expedition then
     state, reason = expansion.finish(job, state, reason)
@@ -92,6 +94,8 @@ local function check(job)
       reason = recruitment.member_error(job)
     end
   end
+  if reason == "unit_busy" and recruitment.wait_for_combat(job) then return end
+  if not reason and job.orders then job.orders.wait_for_combat = nil end
   if reason == "unit_busy" or reason == "member_detached" then
     reason = resilience.release_stragglers(job, reason)
   end
@@ -122,6 +126,7 @@ function operations.bind()
 end
 
 function operations.configure()
+  storage.swarm.targets = nil
   storage.swarm.regional_job, storage.swarm.corridors = nil, nil
   storage.swarm.local_job = nil
   for _, job in pairs(storage.swarm.active) do
@@ -129,6 +134,7 @@ function operations.configure()
     regional.cancel(job.route)
     if job.route then job.route.composition = nil end
     job.commandable_ids = nil
+    objectives.track(job, true)
     local reason = recruitment.configuration_error(job.spec)
     if reason then
       finish(job, "failed", reason)
@@ -139,12 +145,56 @@ function operations.configure()
   operations.bind()
 end
 
+local function objective(request, options, preview)
+  local swarm = storage.swarm
+  if table_size(swarm.active) >= limits.max_operations then return failure("operation_limit") end
+  local job, reason, detail, truncated = objectives.prepare(request, options)
+  if not job then
+    return {ok = false, error = reason, breakdown = detail, truncated = truncated}
+  end
+  if preview then
+    return {
+      ok = true, objective = objectives.summary(job), count = #job.members,
+      unit_ids = job.unit_ids, truncated = job.truncated, movement = movement.summary(detail),
+    }
+  end
+  if not movement.has_slot() or not scheduler.allocate(#job.members) then
+    return failure("movement_limit")
+  end
+  for i, unit in ipairs(job.members) do
+    registry.remember(unit)
+    swarm.locks[job.unit_ids[i]] = job.id
+  end
+  swarm.serial, swarm.active[job.id] = job.id, job
+  local problem = objectives.begin(job)
+  if problem then
+    movement.release(job)
+    unlock(job)
+    swarm.active[job.id] = nil
+    return failure(problem)
+  end
+  objectives.track(job, true)
+  operations.bind()
+  policy.charge(job.spec)
+  events.send(job)
+  return response(job)
+end
+
+function api.preview_objective(request, options)
+  return objective(request, options, true)
+end
+
+function api.start_objective(request, options)
+  return objective(request, options, false)
+end
+
 function api.preview_swarm(request)
   local spec, err = recruitment.validate(request)
   if not spec then
     return failure(err)
   end
-  local selected, eligible, truncated, reason = recruitment.available(spec)
+  local breakdown = not spec.ids and {} or nil
+  local selected, eligible, truncated, reason = recruitment.available(spec, false, breakdown)
   if reason then
     return failure(reason)
   end
@@ -152,7 +202,9 @@ function api.preview_swarm(request)
   for i, member in ipairs(selected) do
     ids[i] = member.id
   end
-  return {ok = true, unit_ids = ids, eligible = eligible, truncated = truncated}
+  return {
+    ok = true, unit_ids = ids, eligible = eligible, truncated = truncated, breakdown = breakdown,
+  }
 end
 
 local function create(request, queued)
@@ -281,6 +333,13 @@ function api.configure_swarm(owner, id, options)
     return failure("expansion_busy")
   end
   local reason = resilience.configure(job, options)
+  return reason and failure(reason) or response(job)
+end
+
+function api.hold_escort(owner, id, enabled)
+  local job, err = active(owner, id)
+  if not job then return err end
+  local reason = objectives.hold(job, enabled)
   return reason and failure(reason) or response(job)
 end
 

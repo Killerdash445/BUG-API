@@ -34,7 +34,7 @@ local function partition(job, origin, target, config)
     dx, dy = -dy, dx
   end
   local units, roles = {}, {}
-  local tactics = job.orders and job.orders.steps[1].tactics
+  local tactics = job.objective or job.orders and job.orders.steps[1].tactics
   for i, unit in ipairs(job.members) do
     local pos = unit.position
     units[i] = {

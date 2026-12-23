@@ -43,4 +43,46 @@ function events.send(job, state, reason)
   }
 end
 
+local function died(event)
+  local entity = event.entity
+  if not entity.valid then return end
+  local swarm = storage.swarm
+  local bucket = swarm.targets and swarm.targets[entity.unit_number]
+  if bucket then
+    for index in pairs(bucket) do
+      local job = swarm.active[index]
+      if job and job.objective.target == entity then job.objective.destroyed = true end
+    end
+  end
+  if entity.type ~= "unit-spawner" then return end
+  for _, profile in ipairs(storage.management.profiles) do
+    local e = profile.evolution
+    if e and e.per_nest_lost ~= 0 and profile.force == entity.force
+      and profile.surface == entity.surface then
+      e.losses = e.losses + 1
+      return
+    end
+  end
+end
+
+function events.bind_deaths()
+  local types, filters = {}, {}
+  for _, profile in ipairs(storage.management and storage.management.profiles or {}) do
+    if profile.evolution and profile.evolution.per_nest_lost ~= 0 then
+      types["unit-spawner"] = true
+      break
+    end
+  end
+  local swarm = storage.swarm
+  for _, bucket in pairs(swarm and swarm.targets or {}) do
+    for _, kind in pairs(bucket) do types[kind] = true end
+  end
+  for name in pairs(types) do filters[#filters + 1] = {filter = "type", type = name} end
+  if #filters > 0 then
+    script.on_event(defines.events.on_entity_died, died, filters)
+  else
+    script.on_event(defines.events.on_entity_died, nil)
+  end
+end
+
 return events

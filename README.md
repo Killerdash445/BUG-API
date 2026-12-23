@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json"><strong>Bug API 2.0.0</strong></a> ·
+  <a href="bug-api/info.json"><strong>Bug API 3.0.0</strong></a> ·
   Interface <strong>v1</strong> · Factorio <strong>2.1.25+</strong> (2.1 series) ·
   <a href="LICENSE">MIT</a>
 </p>
@@ -27,7 +27,7 @@ Only base Factorio is required. Space Age is optional. The library adds no butto
 leaves gameplay unchanged until another mod calls it. For player controls, see [Bug Manager](https://github.com/Killerdash445/Bug-Manager).
 
 > [!IMPORTANT]
-> **Bug API 2.0.0 still uses interface version 1.** Call `remote.call("bug-api", method, ...)` at runtime.
+> **Bug API 3.0.0 still uses interface version 1.** Call `remote.call("bug-api", method, ...)` at runtime.
 > Check `result.ok` before reading the payload. An accepted order can still fail before departure.
 > Keep its operation ID and [check the final state](#operation-lifecycle).
 
@@ -38,8 +38,8 @@ Choose a version that provides every feature you depend on.
 
 | Integration | Dependency entry |
 | --- | --- |
-| Require the full interface described here | `"bug-api >= 2.0.0"` |
-| Offer optional 2.0.0 integration | `"? bug-api >= 2.0.0"` |
+| Require the full interface described here | `"bug-api >= 3.0.0"` |
+| Offer optional 3.0.0 integration | `"? bug-api >= 3.0.0"` |
 | Use the original query interface only | `"bug-api >= 1.0.0"` |
 
 ### Find nearby biters
@@ -139,6 +139,33 @@ Earlier 1.x versions ignore the argument. Private builds before 1.0 do not adver
 **Response format** · Successful calls return a table with `ok = true`.
 Rejected requests return `{ok = false, error = "code"}` and may identify an entry or step.
 Use tiles for distances and game ticks for time. At 60 UPS, 3,600 ticks equal one minute.
+
+## Objectives
+
+**3.0.0 development build · interface v1**. Check `get_capabilities().features.start_objective`.
+Use `preview_objective(request, options)` before `start_objective(request, options)`.
+The request uses the [radius reservation](#reserve-a-swarm) fields. No exact IDs. A preview
+reports the estimated roster, approach, visible threats and recruitment breakdown without
+claiming units. The start call rechecks eligibility and commands available units immediately.
+On success, follow `operation.id` with `get_operation`. The ordinary cancellation, recall,
+reinforcement, history and opt-in event APIs apply.
+
+| Kind | Required selection | Completion |
+| --- | --- | --- |
+| `priority` | `target` is a live hostile LuaEntity | Observed death. Removal alone reports `target_lost`. |
+| `area` | `area.left_top` and `area.right_bottom` with x and y | Consecutive clear sweeps over permitted targets for `clear_ticks`. A truncated search cannot certify an empty sector. |
+| `escort` | `player_index` of an allied physical player | Dismiss with `cancel_operation`. Use `hold_escort(owner, id, true)` to pause, false to resume. |
+
+Pass the receiving force name as `observer` for player orders. Visibility defaults to live.
+`charted` permits previously charted travel, while combat selections and clear checks require
+live observation. Trusted automation without an observer uses local bounded searches.
+Always recheck grants and remote-view access in the calling mod. Owner strings are namespaces.
+A preview is an estimate. A blocked destination or busy movement scheduler can still reject a start.
+
+`preview_swarm` now returns a `breakdown` for radius queries. Nearby counts cover up to
+256 matching units. Eligible counts precede the defender reserve. Available counts subtract it.
+Excluded categories such as assigned, protected, grouped, distracted, commanded, wandering
+and inactive are omitted at zero. Check `truncated` before interpreting any count as a total.
 
 ## Operation lifecycle
 
