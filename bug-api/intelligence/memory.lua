@@ -147,6 +147,11 @@ local function cost(m, x, y)
   return min(6, max(0, floor(cost)))
 end
 
+function memory.pressure(m, point)
+  if not m then return 0 end
+  return cost(m, floor(point.x / 32), floor(point.y / 32))
+end
+
 function memory.avoid(s, x, y)
   x, y = floor(x / 32), floor(y / 32)
   if x == s.origin_x and y == s.origin_y or x == floor(s.x / 32) and y == floor(s.y / 32) then

@@ -186,10 +186,22 @@ function resilience.release_stragglers(job, reason)
   end
 end
 
+function resilience.withdrawing(job)
+  local o = job.objective
+  if not o then return false end
+  return o.withdraw ~= nil or #job.members * 100 < job.policy.target * o.retreat
+end
+
+local function refill_blocked(job)
+  local o = job.objective
+  return o and (resilience.withdrawing(job) or o.resume_by ~= nil
+    or o.target and not o.target.valid)
+end
+
 function resilience.request(job)
   local p = job.policy
   if not p or not p.manual or not job.route or job.route.index == job.route.home_index
-    or p.budget <= p.added or #p.queue == 0 then
+    or p.budget <= p.added or #p.queue == 0 or refill_blocked(job) then
     return "no_replacements"
   end
   if p.due or game.tick < (p.cooldown or 0) then
@@ -208,7 +220,7 @@ local function visible(observer, unit)
 end
 
 function resilience.refill(job)
-  if (job.policy.observer or job.objective) and job.route
+  if refill_blocked(job) or (job.policy.observer or job.objective) and job.route
     and job.route.index == job.route.home_index then
     job.policy.due = nil
     return

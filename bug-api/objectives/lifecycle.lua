@@ -11,6 +11,7 @@ local director = require("objectives.director")
 local assault = require("objectives.assault")
 local escort = require("objectives.escort")
 local events = require("behaviour.events")
+local memory = require("intelligence.memory")
 local objectives = {}
 
 local function configure(job, o)
@@ -27,6 +28,11 @@ end
 
 local function approach(job, o)
   o.prototype = routes.representative(job.members)
+  local channel
+  if o.memory then
+    channel = {scope = "team", visible_to = o.observer and o.observer.name}
+    o.channel = memory.prepare(job, channel)
+  end
   local point = assembly.destination(o)
   if not point then return "blocked_destination" end
   local step = director.leg(o, point, #job.members)
@@ -37,11 +43,10 @@ local function approach(job, o)
     step.squad = {formation = o.formation or "front", preferred_size = o.squad_size, spacing = 15}
   end
   local plan = {steps = {step}, timeout = o.timeout, notify = o.notify, home_radius = 14}
-  if o.memory then
-    plan.intelligence = {scope = "team", visible_to = o.observer and o.observer.name}
-  end
+  plan.intelligence = channel
   local prepared, route = orders.plan(job, plan, game.tick)
   if not prepared then return route end
+  if o.channel then prepared.memory = o.channel end
   prepared.id, job.orders = job.id, prepared
   o.last_route = game.tick
   return nil, route
@@ -81,6 +86,7 @@ function objectives.summary(job)
     follow = o.kind == "escort" and o.follow or nil, passive = o.passive, holding = o.hold,
     player_index = o.player and o.player.valid and o.player.index or nil,
     driving = o.driving, resume_by = o.resume_by, events = o.events,
+    approach_changes = o.changes or 0, limited = o.limited,
   }
 end
 
@@ -97,14 +103,14 @@ function objectives.step(job)
   if not o then return orders.step(job) end
   if p.phase == "returning" then
     local state, reason = movement.step(job)
-    if state == "completed" then return o.outcome or state, o.reason end
+    if state == "completed" then return o.outcome or state, p.recall_reason end
     return state, reason
   end
   if o.observer and (not o.observer.valid or o.observer.get_surface_hidden(o.surface)) then
     return "failed", "observer_lost"
   end
   if o.withdraw then return director.end_trip(job, o.withdraw.state, o.withdraw.reason) end
-  if o.retreat > 0 and #job.members * 100 < job.policy.target * o.retreat then
+  if resilience.withdrawing(job) then
     return director.end_trip(job, "failed", "losses")
   end
   if p.phase == "assembling" and not job.route.depart_at and not job.route.parts then

@@ -208,6 +208,7 @@ function routes.cancel_check(route)
     storage.swarm.probes[route.probe] = nil
     route.probe = nil
   end
+  route.contact = nil
   route.bend, route.exit = nil, nil
   route.approach, route.candidate, route.rejected = nil, nil, nil
 end
@@ -271,6 +272,11 @@ function routes.path_finished(event)
   end
   route.probe = nil
   local path = event.path
+  if route.contact then
+    route.contact.blocked = not event.try_again_later and not path
+    route.contact.ready = true
+    return
+  end
   local candidate = route.candidate
   route.candidate = nil
   if event.try_again_later or (path and #path > 512) then
@@ -295,26 +301,53 @@ function routes.path_finished(event)
   end
 end
 
-local function check_path(job, point)
+local function probe(job, unit, point, radius)
   local r, swarm = job.route, storage.swarm
-  if r.checked == r.index or swarm.probe_tick == game.tick then
-    return false
-  end
+  if swarm.probe_tick == game.tick then return false end
   swarm.probes = swarm.probes or {}
-  if table_size(swarm.probes) >= 4 then
-    return false
+  if table_size(swarm.probes) >= 4 then return false end
+  local prototype = unit.prototype
+  r.probe = job.spec.surface.request_path{
+    start = unit.position, goal = point, radius = radius, force = job.spec.force,
+    bounding_box = prototype.collision_box, collision_mask = prototype.collision_mask,
+    entity_to_ignore = unit, pathfind_flags = {cache = false, low_priority = true},
+  }
+  r.probe_until = game.tick + 60
+  r.path_checks = (r.path_checks or 0) + 1
+  swarm.probes[r.probe], swarm.probe_tick = job.id, game.tick
+  return true
+end
+
+function routes.contact(job, target)
+  local r = job.route
+  if r.focus == target or not target.prototype.is_building then return true end
+  if r.contact then
+    local result = r.contact
+    if result.target == target and not result.ready and game.tick < r.probe_until then return end
+    routes.cancel_check(r)
+    if result.target == target then return not result.blocked end
   end
+  local best, reach, goal = nil, 0, target.position
+  local bounds = target.bounding_box
+  local size = math.sqrt(query.distance_squared(bounds.left_top, bounds.right_bottom)) * 0.5
+  for _, unit in ipairs(job.members) do
+    local attack = unit.prototype.attack_parameters
+    local radius = math.min(64, size + (attack and attack.range or 0) + 0.75)
+    local d = query.distance_squared(unit.position, goal)
+    if d <= radius ^ 2 then return true end
+    if radius > reach and d <= 64 ^ 2 then best, reach = unit, radius end
+  end
+  if not best or r.probe or not probe(job, best, goal, reach) then return true end
+  r.contact = {target = target}
+end
+
+local function check_path(job, point)
+  local r = job.route
+  if r.checked == r.index then return false end
   for _, unit in ipairs(job.members) do
     if unit.name == r.prototype and query.distance_squared(unit.position, point) <= 256 ^ 2 then
-      local prototype = unit.prototype
-      r.probe = job.spec.surface.request_path{
-        start = unit.position, goal = point, radius = 0.75, force = job.spec.force,
-        bounding_box = prototype.collision_box, collision_mask = prototype.collision_mask,
-        entity_to_ignore = unit, pathfind_flags = {cache = false, low_priority = true},
-      }
-      r.candidate, r.checked, r.probe_until = point, r.index, game.tick + 60
-      r.path_checks = (r.path_checks or 0) + 1
-      swarm.probes[r.probe], swarm.probe_tick = job.id, game.tick
+      if not probe(job, unit, point, 0.75) then return false end
+      r.candidate, r.checked = point, r.index
       return true
     end
   end

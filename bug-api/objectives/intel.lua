@@ -63,6 +63,9 @@ end
 
 local function rectangle(o, box)
   if not query.plain(box) then return "invalid_area" end
+  for key in pairs(box) do
+    if key ~= "left_top" and key ~= "right_bottom" then return "invalid_area" end
+  end
   local a, b = query.position(box.left_top), query.position(box.right_bottom)
   if not a or not b or b.x <= a.x or b.y <= a.y then return "invalid_area" end
   if b.x - a.x > o.max_span or b.y - a.y > o.max_span then return "area_limit" end

@@ -1,5 +1,5 @@
-local query = require("core.query")
 local movement = require("navigation.movement")
+local routes = require("navigation.routes")
 local memory = require("intelligence.memory")
 local orders = require("swarm.orders")
 local tactics = require("combat.tactics")
@@ -16,8 +16,10 @@ function director.note(job, phase, reason)
 end
 
 function director.leg(o, point, count)
+  local radius = 4 + math.ceil(math.sqrt(count))
+  if o.kind == "escort" then radius = math.min(radius, math.max(3, math.ceil(o.follow / 2))) end
   return {
-    destination = point, radius = math.min(18, 4 + math.ceil(math.sqrt(count))),
+    destination = point, radius = radius,
     retries = o.retries, stall_ticks = o.stall_ticks, fallback_radius = 8,
   }
 end
@@ -34,6 +36,7 @@ function director.travel(job, point, phase, reason)
   if problem == "movement_limit" then return end
   if problem then return "failed", problem end
   plan.steps[1].route = leg
+  o.changes = (o.changes or 0) + 1
   o.ready, o.focus, o.health, o.last_route = false, nil, nil, game.tick
   director.note(job, phase, reason)
 end
@@ -68,7 +71,10 @@ function director.retry(job, reason, position)
   if not movement.has_slot() then return end
   memory.record(job, "blocked")
   o.attempts_used = o.attempts_used + 1
-  local point = assembly.approach(o, position, job.route.group.position, 9, o.attempts_used)
+  o.failed_point = job.route.target
+  local center = job.route.center or job.route.group.position
+  local radius = reason == "blocked_destination" and 14 or 9
+  local point = assembly.approach(o, position, center, radius, o.attempts_used)
   if not point then return director.end_trip(job, "failed", "blocked_destination") end
   o.staging = point
   return director.travel(job, point, "replanning", reason)
@@ -79,7 +85,7 @@ function director.advance(job)
   if o.ready then return true end
   local state, reason = movement.step(job)
   if state == "completed" then
-    o.ready = true
+    o.ready, o.failed_point = true, nil
     memory.record(job, "arrived")
     return true
   end
@@ -100,7 +106,8 @@ function director.due(job)
     return false
   end
   swarm.scans = swarm.scans + 1
-  local extra = table_size(swarm.active) > 32 and 30 or 0
+  o.limited = table_size(swarm.active) > 32
+  local extra = o.limited and 30 or 0
   o.next_scan = game.tick + o.interval + extra
   return true
 end
@@ -118,9 +125,19 @@ function director.engage(job, target, threat)
   if o.risk > 0 and threat > o.risk * #job.members and o.kind ~= "escort" then
     return director.end_trip(job, "failed", "risk")
   end
+  if o.kind ~= "escort" and o.profile ~= "basic" then
+    local reachable = routes.contact(job, target)
+    if reachable == nil then
+      director.note(job, "replanning", "checking_path")
+      return
+    elseif not reachable then
+      return director.retry(job, "blocked_destination", target.position)
+    end
+  end
   local ok, err = movement.focus(job, target)
   if err then return "failed", err end
   if not ok then return end
+  movement.observe(job)
   if target ~= o.focus or target.health < o.health then
     o.hurt, o.health, o.focus = game.tick, target.health, target
   elseif game.tick - o.hurt >= math.max(420, o.stall_ticks * 2) then

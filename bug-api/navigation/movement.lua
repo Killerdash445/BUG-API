@@ -172,6 +172,12 @@ local function measure(job, target, radius)
   return arrived, {x = x / #job.members, y = y / #job.members}, remaining
 end
 
+function movement.observe(job)
+  local r = job.route
+  local _, center = measure(job, r.target, r.radius)
+  sample_center(r, center)
+end
+
 function movement.roster_changed(job)
   job.commandable_ids = nil
   local route = job.route
@@ -211,6 +217,7 @@ local function send(job, index, target, retry)
   r.focus, r.point, r.approached = nil, nil, nil
   r.index, r.target = index, target
   r.best_arrived = nil
+  if new_leg then r.reforms = 0 end
   r.commands = r.commands + 1
   if query.distance_squared(target, r.points[index]) > 0.0001 then
     r.adjustments = r.adjustments + 1
@@ -516,6 +523,7 @@ local function progress(job, center, remaining, arrived)
   r.best_arrived = math.max(best, arrived)
   if closer or moved or arrived > best then
     r.progress_tick, r.last_position, r.detour = game.tick, center, nil
+    r.reforms = 0
     r.remaining = math.min(r.remaining or remaining, remaining)
   elseif game.tick - r.progress_tick >= r.stall_ticks
     and r.group.state == defines.group_state.moving
@@ -633,6 +641,10 @@ function movement.step(job)
       return "failed", err
     end
     if not ready then
+      if job.objective then
+        r.navigation = job.objective.navigation
+        r.local_path = r.navigation ~= "native"
+      end
       send(job, r.index, r.target, false)
       return
     end
@@ -660,8 +672,10 @@ function movement.step(job)
       return regroup(job, r.via)
     end
     return
-  elseif stopped and query.distance_squared(center, r.target) <= regroup_range_squared then
+  elseif stopped and query.distance_squared(center, r.target) <= regroup_range_squared
+    and (r.reforms or 0) < 2 then
     if take_slot() then
+      r.reforms = (r.reforms or 0) + 1
       routes.cancel_check(r)
       if r.local_path then
         local_path.request(job)

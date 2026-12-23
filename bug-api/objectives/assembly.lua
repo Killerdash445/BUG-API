@@ -2,12 +2,13 @@ local query = require("core.query")
 local recruitment = require("swarm.recruitment")
 local creatures = require("combat.creatures")
 local intel = require("objectives.intel")
+local memory = require("intelligence.memory")
 local assembly = {}
 local min, max, ceil = math.min, math.max, math.ceil
 
 local function classify(o, cache, candidate)
   local unit = candidate.unit
-  if not intel.visible(o, unit.position) then return "hidden" end
+  if not intel.visible(o, unit.position, true) then return "hidden" end
   local name = unit.name
   local info = cache[name]
   if not info then
@@ -97,7 +98,8 @@ local function point(o, pos, dx, dy, radius)
     return
   end
   local free = o.surface.find_non_colliding_position(o.prototype, p, 4, 1)
-  if free and intel.visible(o, free) then return free end
+  if free and intel.visible(o, free) and query.distance_squared(o.origin, free) <= o.max_range ^ 2
+    then return free end
 end
 
 function assembly.approach(o, pos, from, radius, attempt)
@@ -106,11 +108,18 @@ function assembly.approach(o, pos, from, radius, attempt)
   if length < 1 then dx, dy, length = -1, 0, 1 end
   dx, dy = dx / length, dy / length
   local offsets = {{dx, dy}, {dy, -dx}, {-dy, dx}, {-dx, -dy}}
+  local best, score
   for i = 0, 3 do
     local offset = offsets[(attempt + i) % 4 + 1]
     local p = point(o, pos, offset[1], offset[2], radius)
-    if p then return p end
+    if p and (not o.failed_point or query.distance_squared(o.failed_point, p) >= 4 ^ 2) then
+      local pressure = memory.pressure(o.channel, p)
+      if pressure == 0 and not best then return p end
+      local cost = pressure * 8 + math.sqrt(query.distance_squared(from, p)) + i
+      if not best or cost < score then best, score = p, cost end
+    end
   end
+  return best
 end
 
 function assembly.destination(o)

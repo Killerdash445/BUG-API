@@ -28,7 +28,8 @@ local function trail(o, pos, group)
   if not point then return end
   local d = distance(pos, group)
   local far = d > (spacing + 6) ^ 2
-  if far or d < (spacing * 0.45) ^ 2 or moved and distance(group, point) > spacing ^ 2 then
+  local crowding = d < (spacing * 0.45) ^ 2 and distance(group, point) > 3 ^ 2
+  if far or crowding or moved and distance(group, point) > spacing ^ 2 then
     return point
   end
 end
@@ -47,6 +48,7 @@ function escort.step(job)
   local o, phase = job.objective, job.orders.phase
   local pos, reason = intel.character(o)
   if not pos then return wait(job, reason) end
+  if o.resume_by then o.sample, o.next_scan = nil, nil end
   o.resume_by, o.destination = nil, pos
   if o.hold then
     if phase ~= "holding" then
