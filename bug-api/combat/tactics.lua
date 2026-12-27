@@ -20,6 +20,10 @@ local styles = {
   protective = {distance = 4, intercept = 35, tether = 0.6},
 }
 
+function tactics.style(name)
+  return styles[name or "balanced"]
+end
+
 function tactics.valid(opts)
   if not query.plain(opts) or not targets.validate(opts) then return false end
   for key in pairs(opts) do

@@ -1,9 +1,17 @@
 ---------------------------------------------------------------------------------------------------
 Version: 3.0.0
-Date: 2026-12-23
+Date: 2026-12-24
   Features:
     - Add objective previews, immediate dispatch, target assaults, sector sweeps and personal escorts.
-    - Report eligibility, reserve and activity counts separately in radius previews.
+    - Separate nearby, assigned, protected, reserved and available counts. Radius previews can use live vision.
+    - Add five decision profiles, optional tactical memory, combat styles and timed reinforcement limits.
+    - Let escorts follow the physical player in remote view, hold position and wait through brief interruptions.
+  Changes:
+    - Check static approaches with bounded path requests and change course after a blocked approach.
+    - Reduce optional route work when many swarms are moving. Preserve progress in congested groups.
+  Bugfixes:
+    - Allow eligible wandering recruits a bounded wait for temporary combat to end before scheduled departure.
+    - Check retreat conditions before spending replacements. Stop recruiting after the target disappears.
   Compatibility:
     - The v1 interface and existing low-level orders remain available.
 ---------------------------------------------------------------------------------------------------

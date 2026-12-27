@@ -9,5 +9,5 @@
     "base >= 2.1.25",
     "? space-age"
   ],
-  "description": "Lua library for Factorio mods. Find and reserve swarms, coordinate temporary orders and manage permissions, evolution and expansion by team. No gameplay changes on its own."
+  "description": "Coordinate biters and modded units through one Lua interface. Preview recruits, manage reservations, direct assaults and escorts, and control colony policies by team."
 }

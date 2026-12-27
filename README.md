@@ -16,6 +16,7 @@
 <p align="center">
   <strong><a href="https://mods.factorio.com/mod/bug-api">Mod Portal</a></strong> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="#objectives">Objectives</a> ·
   <a href="#reference">API reference</a> ·
   <a href="#operation-lifecycle">Operation lifecycle</a> ·
   <a href="#limits-and-errors">Limits and errors</a> ·
@@ -96,6 +97,7 @@ Use `cancel_operation(owner, id)` if the player abandons the request.
 
 | Task | Documentation |
 | --- | --- |
+| Dispatch an objective | [Target, area and escort](#objectives) · [Decision profiles](#objective-options) |
 | Discover units | [Queries and snapshots](#unit-queries) · [Creature classification](#creature-classification) |
 | Manage ownership | [Reservations](#reserve-a-swarm) · [Split and merge](#manage-a-swarm) · [Losses and reinforcements](#losses-and-reinforcements) |
 | Plan movement | [Simple movement](#move-a-swarm) · [Obstacles](#how-swarms-handle-obstacles) · [Multi-step orders](#advanced-orders) |
@@ -116,7 +118,7 @@ Use the remote interface so your integration can survive changes to the source l
 4. Repeat the checks after a configuration change. Pause dependent work if the contract is unavailable.
 
 <details>
-<summary><strong>Feature flags and minimum versions · 1.3.1 to 2.0.0</strong></summary>
+<summary><strong>Feature flags and minimum versions · 1.3.1 to 3.0.0</strong></summary>
 
 | Capability | Check | Available from |
 | --- | --- | --- |
@@ -128,6 +130,8 @@ Use the remote interface so your integration can survive changes to the source l
 | Tactical target selection | `tactical_combat` | 1.8.0 |
 | Species, notifications and route memory | `features.register_species`, `operation_event`, `regional_memory` | 1.9.0 |
 | Per-mod counters | `features.get_diagnostics` | 2.0.0 |
+| Objectives | `objectives[kind]`, `features.preview_objective`, `features.start_objective`, `features.hold_escort` | 3.0.0 |
+| Combat styles and visible previews | `objective_combat`, `recruitment_breakdown`, `visible_previews` | 3.0.0 |
 
 </details>
 
@@ -142,30 +146,105 @@ Use tiles for distances and game ticks for time. At 60 UPS, 3,600 ticks equal on
 
 ## Objectives
 
-**3.0.0 development build · interface v1**. Check `get_capabilities().features.start_objective`.
-Use `preview_objective(request, options)` before `start_objective(request, options)`.
-The request uses the [radius reservation](#reserve-a-swarm) fields. No exact IDs. A preview
-reports the estimated roster, approach, visible threats and recruitment breakdown without
-claiming units. The start call rechecks eligibility and commands available units immediately.
-On success, follow `operation.id` with `get_operation`. The ordinary cancellation, recall,
-reinforcement, history and opt-in event APIs apply.
+**Give the swarm a goal.** Choose one enemy, a rectangle or a player. Bug API selects recruits,
+checks the approach and manages the assignment. Use [advanced orders](#advanced-orders) when
+you want exact waypoints, timed holds or a patrol instead.
 
-| Kind | Required selection | Completion |
+| `options.kind` | Required selection | When the job ends |
 | --- | --- | --- |
-| `priority` | `target` is a live hostile LuaEntity | Observed death. Removal alone reports `target_lost`. |
-| `area` | `area.left_top` and `area.right_bottom` with x and y | Consecutive clear sweeps over permitted targets for `clear_ticks`. A truncated search cannot certify an empty sector. |
-| `escort` | `player_index` of an allied physical player | Dismiss with `cancel_operation`. Use `hold_escort(owner, id, true)` to pause, false to resume. |
+| `priority` | `target` is a visible hostile LuaEntity | An observed target death completes the job. Removal without a death event gives `target_lost`. |
+| `area` | `area = {left_top = {x=0,y=0}, right_bottom = {x=20,y=20}}` | A complete clear sweep followed by another clear sweep after `clear_ticks`. Newly detected enemies reset the timer. |
+| `escort` | `player_index` of an allied player | Cancel to dismiss or recall to send survivors home. The escort follows the physical character during remote view. |
 
-Pass the receiving force name as `observer` for player orders. Visibility defaults to live.
-`charted` permits previously charted travel, while combat selections and clear checks require
-live observation. Trusted automation without an observer uses local bounded searches.
-Always recheck grants and remote-view access in the calling mod. Owner strings are namespaces.
-A preview is an estimate. A blocked destination or busy movement scheduler can still reject a start.
+### Preview and dispatch
 
-`preview_swarm` now returns a `breakdown` for radius queries. Nearby counts cover up to
-256 matching units. Eligible counts precede the defender reserve. Available counts subtract it.
-Excluded categories such as assigned, protected, grouped, distracted, commanded, wandering
-and inactive are omitted at zero. Check `truncated` before interpreting any count as a total.
+Call `preview_objective(request, options)` to review a plan. Call `start_objective(request, options)`
+to commit it. Use a [radius request](#reserve-a-swarm). Exact IDs are unsupported here. Pass an observer
+force name for player orders and verify the player's permissions, team and camera access before
+each call. This helper takes an already authorised request and a selection supplied by your mod.
+Call it first with `confirmed = false`, then again with the current inputs after confirmation.
+
+```lua
+local function direct_swarm(request, options, confirmed)
+  local caps = remote.call("bug-api", "get_capabilities", 1)
+  local method = confirmed and "start_objective" or "preview_objective"
+  if not caps.ok or not caps.objectives or not caps.objectives[options.kind]
+    or not caps.features[method] or not remote.interfaces["bug-api"][method] then
+    return nil, "unsupported_objective"
+  end
+  local result = remote.call("bug-api", method, request, options)
+  if not result.ok then return nil, result.error, result.breakdown end
+  if confirmed then return result.operation end
+  return result
+end
+```
+
+- **Preview** returns `count`, proposed `unit_ids`, `truncated`, `movement` and `objective`.
+  Nothing is reserved. Estimated threats, travel distance and staging points can change.
+- **Start** returns an operation. Save its `id`, then read `get_operation(script.mod_name, id)`.
+  Dispatch rechecks availability. A busy scheduler can reject a valid request with `movement_limit`.
+- **Monitor** using `operation.objective`. Inspect `status`, `reason`, `destination`, `staging`,
+  `sector`, `sectors`, `retries`, `waits`, `limited` and up to six recent `events`. An event has
+  `phase`, `tick` and an optional reason. Only the final operation state establishes the outcome.
+- **Control** using `hold_escort(owner, id, true)` to hold or `false` to resume.
+  The existing recall, cancellation, replacement, history and [notification](#operation-events)
+  interfaces also apply.
+
+### Recruitment and visibility
+
+`preview_swarm(request, visible_to)` optionally limits a radius preview to a named force's
+live coverage. Omit the second argument for the original behaviour. Read `breakdown` on a
+radius preview and `objective.recruitment` on an objective. A sample covers up to 256 matches.
+`nearby` counts observable candidates, `eligible` excludes busy or protected units, and
+`available` subtracts `defenders`. Apply `limit` separately. Zero exclusions may be absent.
+Look for `assigned`, `protected`, `grouped`, `distracted`, `commanded`, `wandering`, `inactive`
+and, on objectives, `incompatible`. A truncated sample cannot establish a population total.
+
+`observer` selects the receiving force. The default is `visibility = "live"` with an observer.
+Use `"charted"` to plan across known terrain. Recruitment, combat targets and sector clearance
+still require live visibility. Without an observer the API uses bounded local queries.
+Keep those calls for trusted automation. A hostile target must be attackable by the source
+and hostile to the observer. Diplomacy changes, protected units and lost vision can stop a job.
+
+### Objective options
+
+Distances use tiles. Times use ticks. An earlier request TTL still takes precedence over the
+objective timeout. Automatic sizing estimates a group from distance, durability, visible
+threats and area size, subject to the available pool and request limits.
+
+| Option | Default | Accepted values and effect |
+| --- | --- | --- |
+| `quantity`, `auto` | automatic | An explicit count must be within the request limits and fully available. With `auto=false`, recruit up to the request maximum. |
+| `profile` | `coordinated` | Select a decision budget below. |
+| `navigation`, `formation` | adaptive except Basic | `native`, `adaptive`, `wide` or `regional`. Optional `column` or `front` changes squad departures. |
+| `squad_size`, `memory` | 25, Strategic only | Preferred size 10–50. For larger non-Basic departures the API can use staggered native squads. Set memory explicitly to override the profile. |
+| `retries`, `stall_ticks` | 2, 240 | 0–3 retries per leg. Check for stalled travel after 60–3,600 ticks. |
+| `timeout`, `max_range` | 216000, 1024 | 60–216,000 ticks. 1–1,000,000 tiles from recruitment, including area corners. |
+| `priorities` | threat 20, turret 95, unit 75, spawner 80, structure 30 | Set each weight from 0–100. Zero excludes a category. `threat` adds a bonus for nearby threats. |
+| `max_span`, `pursuit`, `clear_ticks` | 96, 0, 120 | Area side 2–256, pursuit margin 0–32, clear interval 30–3,600. Sectors are at most 24 tiles per side. |
+| `personality`, `roles`, `breach` | unset, unset, false | [Combat styles and roles](#tactical-combat) influence scoring, escort pursuit and staging. Only Area can breach a visible hostile wall blocking a target inside the selection, with structures permitted. |
+| `follow`, `passive`, `grace_ticks` | 8, false, 0 | Follow gap 4–24. Cars and large groups need room. Passive escorts skip threat searches. Wait 0–3,600 ticks after disconnect, death or a surface change. Changing force ends the escort. |
+| `replacements`, `manual`, `refill_interval` | 0, false, 180 | Budget 0–100 capped by the starting count. Manual requests require a budget. Search interval 60–3,600. |
+| `retreat`, `risk` | 0, style default | Withdraw below 0–100% strength or above 0–20 threat points per bug in assaults. Zero disables that threshold. |
+| `return_home`, `notify` | false, false | Walk back on success or opt into operation events. A timeout or cancellation releases surviving members in place. |
+
+| Profile | Interval | Targets per scan | Alternate approaches | Arrival threshold |
+| --- | ---: | ---: | ---: | ---: |
+| `basic` | 120 | 12 | 0 | 60% |
+| `coordinated` | 90 | 24 | 1 | 65% |
+| `tactical` | 60 | 36 | 2 | 70% |
+| `strategic` | 45 | 48 | 3 | 75% |
+| `custom` | 60 | 32 | 2 | 70% |
+
+Only Custom accepts `budget = {interval=60, scans=32, attempts=2, arrival=70}`.
+Ranges are 30–180, 8–48, 0–3 and 30–100 respectively. Above 32 active operations optional
+scans slow by 30 ticks. At most three objective scans are scheduled per tick. Approach probes
+share a limit of one new path request per tick and four outstanding requests.
+
+**Failure handling.** A truncated scan with no eligible target reports `scan_limit`.
+If coverage disappears, expect `area_hidden` or `target_hidden`. A blocked approach can
+end with `blocked_destination`, `stalled` or `engagement_stalled`. Never assume every modded
+weapon can hit every target. Factorio handles individual movement, collision and weapons.
 
 ## Operation lifecycle
 
@@ -1089,17 +1168,18 @@ existing route in place and consumes no movement slot.
 4. For rollback, restore the original save and matching mods together. Keep the upgraded save separate.
 
 <details>
-<summary><strong>Migration history and 2.0.0 test coverage</strong></summary>
+<summary><strong>Migration history and 3.0.0 test coverage</strong></summary>
 
 Upgrades retain unit IDs from 0.1.0, reservations from 0.2.0, routes from 0.3.0, swarm policies
 from 0.4.0, plans from 0.5.0 and team profiles from 0.6.0 and 0.7.0. Since 1.0.2, configuration
 changes rebuild reservation locks from active operations. Unknown save formats and conflicting
 ownership stop migration to protect the original data.
 
-The 2.0.0 package passed 45 scenarios on Factorio 2.1.25 and direct upgrades from 21 archived
-versions. Original saves reopened with their matching 1.3.1 and 1.9.0 builds. Targeting tests covered
-a creature restricted to one prototype, a mixed squad losing its only compatible attacker and a
-separate combat mod. Check your own prototypes, collision rules and player permissions on a copy.
+The 3.0.0 ZIP passed 47 regression scenarios on Factorio 2.1.25 and direct upgrades from 22
+archived versions through 2.0.0. Original saves reopened with their matching 1.3.1 and 1.9.0
+builds. Dedicated server tests resumed a target assault and an area sweep after saving in flight.
+A separate connected client checked Escort through remote view, vehicle travel, a surface change
+and reconnecting. Test your own prototypes, collision rules and player permissions on a copy.
 
 </details>
 
@@ -1108,7 +1188,7 @@ separate combat mod. Check your own prototypes, collision rules and player permi
 **Design only.** The proposed Space Age integration would pack eligible creatures into a shipment
 with a unique ID, preserve their type, force and health across rocket and cargo pod travel, then
 release them once at a suitable destination. The calling mod would control eligibility, capacity
-and delivery. Bug API 2.0.0 has no transport calls.
+and delivery. Bug API 3.0.0 has no transport calls.
 
 ## Reuse and credit
 

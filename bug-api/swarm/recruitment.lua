@@ -202,7 +202,15 @@ function recruitment.nearest(a, b)
   return a.distance < b.distance
 end
 
+function recruitment.visible(observer, unit)
+  if not observer then return true end
+  local pos = unit.position
+  return observer.valid and not observer.get_surface_hidden(unit.surface)
+    and observer.is_chunk_visible(unit.surface, {math.floor(pos.x / 32), math.floor(pos.y / 32)})
+end
+
 local function exclusion(unit, spec, locks)
+  if not recruitment.visible(spec.observer, unit) then return "hidden" end
   if locks[unit.unit_number] then return "assigned" end
   if policy.protected(spec, unit) then return "protected" end
   local allowed, reason = eligible(unit, spec)
@@ -218,7 +226,7 @@ function recruitment.available(spec, skip_count, report, assess)
   local candidates = {}
   local locks = storage.swarm.locks
   local size = math.min(query.max_results, #matches)
-  local required = spec.min_units + spec.leave
+  local required, hidden = spec.min_units + spec.leave, 0
   for i = 1, size do
     if skip_count and #candidates + size - i + 1 < required then
       return {}, nil, #matches > query.max_results
@@ -235,13 +243,15 @@ function recruitment.available(spec, skip_count, report, assess)
     end
     if not reason then
       candidates[#candidates + 1] = candidate
+    elseif reason == "hidden" then
+      hidden = hidden + 1
     elseif report then
       report[reason] = (report[reason] or 0) + 1
     end
   end
   local count = math.min(#candidates - spec.leave, spec.max_units)
   if report then
-    report.nearby, report.eligible = size, #candidates
+    report.nearby, report.eligible = size - hidden, #candidates
     report.defenders = math.min(spec.leave, #candidates)
     report.available = #candidates - report.defenders
     report.limit = spec.max_units

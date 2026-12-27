@@ -22,11 +22,12 @@ local budgets = {
 }
 local switches = {
   auto = true, notify = false, passive = false, manual = false, return_home = false,
+  breach = false,
 }
 local known = {
   kind = true, target = true, area = true, player_index = true, observer = true,
   profile = true, budget = true, memory = true, roles = true, priorities = true,
-  visibility = true, navigation = true, quantity = true, formation = true,
+  visibility = true, navigation = true, quantity = true, formation = true, personality = true,
 }
 local priorities = {threat = 20, turret = 95, unit = 75, spawner = 80, structure = 30}
 
@@ -92,6 +93,13 @@ local function targeting(o, options)
     o.weights[k] = options.priorities and options.priorities[k] or v
   end
   if not tactics.valid{roles = options.roles, mission = "attack"} then return "invalid_roles" end
+  if o.breach and o.kind ~= "area" then return "conflicting_options" end
+  if options.personality ~= nil then
+    local name = options.personality
+    if type(name) ~= "string" or not tactics.style(name) then return "invalid_personality" end
+    o.personality = name
+    if options.risk == nil then o.risk = tactics.style(name).risk or 0 end
+  end
   o.roles = options.roles
   if options.observer ~= nil then
     o.observer = type(options.observer) == "string" and game.forces[options.observer]

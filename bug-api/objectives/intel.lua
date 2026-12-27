@@ -1,6 +1,7 @@
 local query = require("core.query")
 local targets = require("combat.targets")
 local policy = require("permissions.policy")
+local tactics = require("combat.tactics")
 local intel = {}
 local distance = query.distance_squared
 local floor = math.floor
@@ -143,7 +144,10 @@ local function score(o, entity, kind, pos)
   local d = math.sqrt(distance(entity.position, pos))
   local danger = kind == "unit" or kind == "turret"
   local priority = danger and d <= 12 and o.weights.threat or 0
-  return o.weights[kind] + priority - d + (entity == o.focus and 12 or 0)
+  local style = o.personality and tactics.style(o.personality)
+  if style and kind == "unit" then priority = priority + style.intercept end
+  local cost = d * (style and style.distance or 1)
+  return o.weights[kind] + priority - cost + (entity == o.focus and 12 or 0)
 end
 
 function intel.scan(o, center, box, allowed)

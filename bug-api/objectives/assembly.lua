@@ -3,12 +3,12 @@ local recruitment = require("swarm.recruitment")
 local creatures = require("combat.creatures")
 local intel = require("objectives.intel")
 local memory = require("intelligence.memory")
+local tactics = require("combat.tactics")
 local assembly = {}
 local min, max, ceil = math.min, math.max, math.ceil
 
 local function classify(o, cache, candidate)
   local unit = candidate.unit
-  if not intel.visible(o, unit.position, true) then return "hidden" end
   local name = unit.name
   local info = cache[name]
   if not info then
@@ -75,6 +75,7 @@ function assembly.recruit(job, o)
     return "invalid_quantity"
   end
   local count = size(o, spec)
+  spec.observer = o.observer
   local cache, report = {}, {}
   local choices, _, truncated = recruitment.available(spec, false, report, function(candidate)
     return classify(o, cache, candidate)
@@ -133,7 +134,8 @@ function assembly.destination(o)
   end
   local stage = o.target and o.profile ~= "basic" and o.distance >= 28
   local radius = stage and min(24, 13 + (o.threat or 0)) or o.area and 1 or 5
-  local landing = assembly.approach(o, pos, o.origin, radius, 0)
+  local side = stage and tactics.style(o.personality).flank and 1 or 0
+  local landing = assembly.approach(o, pos, o.origin, radius, side)
   if stage then o.staging = landing end
   return landing
 end

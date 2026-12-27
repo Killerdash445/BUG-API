@@ -210,15 +210,6 @@ function resilience.request(job)
   p.due = game.tick
 end
 
-local function visible(observer, unit)
-  if not observer then
-    return true
-  end
-  local pos = unit.position
-  return observer.valid and not observer.get_surface_hidden(unit.surface)
-    and observer.is_chunk_visible(unit.surface, {math.floor(pos.x / 32), math.floor(pos.y / 32)})
-end
-
 function resilience.refill(job)
   if refill_blocked(job) or (job.policy.observer or job.objective) and job.route
     and job.route.index == job.route.home_index then
@@ -234,7 +225,8 @@ function resilience.refill(job)
   local need = p.missing[name]
   local spec = job.spec
   local selected, _, truncated = recruitment.available{
-    surface = spec.surface, policy = spec.policy, allow_wander = spec.allow_wander,
+    observer = p.observer, surface = spec.surface, policy = spec.policy,
+    allow_wander = spec.allow_wander,
     min_units = 1, leave = p.leave, single_wander = spec.single_wander,
     max_units = math.min(need, p.budget - p.added, limits.replacement_batch),
     filter = {
@@ -248,7 +240,7 @@ function resilience.refill(job)
   local added = 0
   for _, member in ipairs(selected) do
     local unit = member.unit
-    if not storage.swarm.locks[member.id] and visible(p.observer, unit)
+    if not storage.swarm.locks[member.id] and recruitment.visible(p.observer, unit)
       and not recruitment.member_issue(unit, spec) then
       if job.route then
         local issue = recruitment.scope_error(spec) or movement.error(job)

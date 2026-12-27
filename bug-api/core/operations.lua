@@ -188,10 +188,15 @@ function api.start_objective(request, options)
   return objective(request, options, false)
 end
 
-function api.preview_swarm(request)
+function api.preview_swarm(request, visible_to)
   local spec, err = recruitment.validate(request)
   if not spec then
     return failure(err)
+  end
+  if visible_to ~= nil then
+    if spec.ids then return failure("conflicting_options") end
+    spec.observer = type(visible_to) == "string" and game.forces[visible_to]
+    if not spec.observer then return failure("invalid_observer") end
   end
   local breakdown = not spec.ids and {} or nil
   local selected, eligible, truncated, reason = recruitment.available(spec, false, breakdown)

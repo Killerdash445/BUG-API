@@ -2,6 +2,7 @@ local intel = require("objectives.intel")
 local assembly = require("objectives.assembly")
 local director = require("objectives.director")
 local distance = require("core.query").distance_squared
+local tactics = require("combat.tactics")
 local escort = {}
 
 local function wait(job, reason)
@@ -17,11 +18,11 @@ local function wait(job, reason)
   end
 end
 
-local function trail(o, pos, group)
+local function trail(o, pos, group, count)
   local previous = o.sample or group
   local moved = distance(previous, pos) > 2 ^ 2
-  local vehicle = o.player.vehicle
-  local spacing = o.follow + (vehicle and 5 or 0)
+  local vehicle = o.player.physical_vehicle
+  local spacing = math.max(o.follow, 2 + math.ceil(math.sqrt(count))) + (vehicle and 5 or 0)
   local behind = moved and previous or group
   o.sample, o.driving = pos, vehicle ~= nil
   local point = assembly.approach(o, pos, behind, spacing, 0)
@@ -39,7 +40,8 @@ local function guard(job, pos, group)
   if o.passive or o.ignore_until and game.tick < o.ignore_until then return end
   if distance(pos, group) > (o.follow + 18) ^ 2 then return end
   local target, threat = director.scan(job, pos)
-  if target and distance(target.position, pos) <= (o.follow + 8) ^ 2 then
+  local tether = tactics.style(o.personality).tether or 1
+  if target and distance(target.position, pos) <= ((o.follow + 8) * tether) ^ 2 then
     return target, threat
   end
 end
@@ -58,7 +60,8 @@ function escort.step(job)
     return
   end
   local center = job.route.group.position
-  local leash = (o.follow + 12) ^ 2
+  local tether = tactics.style(o.personality).tether or 1
+  local leash = ((o.follow + 12) * tether) ^ 2
   if o.focus and (not intel.valid(o, o.focus) or distance(o.focus.position, pos) > leash
     or distance(center, pos) > leash) then
     o.next_scan = nil
@@ -70,7 +73,7 @@ function escort.step(job)
       o.ready = true
       return director.engage(job, target, threat)
     end
-    local point = trail(o, pos, center)
+    local point = trail(o, pos, center, #job.members)
     if point and (o.ready or distance(job.route.target, point) > 6 ^ 2)
       and game.tick - o.last_route >= 60 then
       return director.travel(job, point, "travelling", "following")

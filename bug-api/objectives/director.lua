@@ -5,6 +5,7 @@ local orders = require("swarm.orders")
 local tactics = require("combat.tactics")
 local assembly = require("objectives.assembly")
 local intel = require("objectives.intel")
+local position = require("combat.position")
 local director = {}
 
 function director.note(job, phase, reason)
@@ -17,7 +18,10 @@ end
 
 function director.leg(o, point, count)
   local radius = 4 + math.ceil(math.sqrt(count))
-  if o.kind == "escort" then radius = math.min(radius, math.max(3, math.ceil(o.follow / 2))) end
+  if o.kind == "escort" then
+    local spread = math.ceil(math.sqrt(count) * 0.85)
+    radius = math.min(radius, math.max(3, spread, math.ceil(o.follow / 2)))
+  end
   return {
     destination = point, radius = radius,
     retries = o.retries, stall_ticks = o.stall_ticks, fallback_radius = 8,
@@ -119,12 +123,29 @@ function director.composition(job)
   return roster.allowed
 end
 
+local function barrier(job, target)
+  local o = job.objective
+  if not o.breach or o.weights.structure == 0 or target.type == "wall" then return end
+  local center = job.route.group.position
+  if not intel.visible(o, center, true) then return end
+  local wall = position.obstacle(o.surface, center, target.position)
+  if not wall or not intel.valid(o, wall, o.area) then return end
+  local allowed = director.composition(job)
+  if not allowed or allowed[wall.name] then return wall end
+end
+
 function director.engage(job, target, threat)
   local o = job.objective
   o.threat = threat
   if o.risk > 0 and threat > o.risk * #job.members and o.kind ~= "escort" then
     return director.end_trip(job, "failed", "risk")
   end
+  local raid = tactics.style(o.personality).raid
+  if raid and o.kind ~= "escort" and o.engaged and game.tick - o.engaged >= raid then
+    return director.end_trip(job, "failed", "raid_ended")
+  end
+  local wall = barrier(job, target)
+  target = wall or target
   if o.kind ~= "escort" and o.profile ~= "basic" then
     local reachable = routes.contact(job, target)
     if reachable == nil then
@@ -138,6 +159,7 @@ function director.engage(job, target, threat)
   if err then return "failed", err end
   if not ok then return end
   movement.observe(job)
+  o.engaged = o.engaged or game.tick
   if target ~= o.focus or target.health < o.health then
     o.hurt, o.health, o.focus = game.tick, target.health, target
   elseif game.tick - o.hurt >= math.max(420, o.stall_ticks * 2) then
@@ -149,7 +171,8 @@ function director.engage(job, target, threat)
   end
   local plan = job.orders
   local summary = plan.combat or {choices = 0, since = game.tick}
-  summary.decision, summary.threat, summary.roles = "engage", threat, o.roster
+  summary.decision = (wall or target.type == "wall") and "breach" or "engage"
+  summary.personality, summary.threat, summary.roles = o.personality, threat, o.roster
   summary.tick, summary.choices = game.tick, summary.choices + 1
   plan.combat = summary
   director.note(job, "engaging")

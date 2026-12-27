@@ -62,4 +62,6 @@ function position.choose(job, step, target, profile, style)
   return "engage", target
 end
 
+position.obstacle = obstacle
+
 return position

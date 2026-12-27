@@ -78,6 +78,7 @@ function objectives.summary(job)
   local focus = o.focus
   return {
     kind = o.kind, profile = o.profile, status = job.orders.phase, reason = o.reason,
+    personality = o.personality, breach = o.breach, risk = o.risk,
     target = o.target_name, destination = o.destination, area = o.area, staging = o.staging,
     threat = o.threat, observed = o.observed, partial = o.partial, distance = o.distance,
     focus = focus and focus.valid and intel.visible(o, focus.position, true) and focus.name or nil,

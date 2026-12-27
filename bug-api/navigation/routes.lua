@@ -273,7 +273,8 @@ function routes.path_finished(event)
   route.probe = nil
   local path = event.path
   if route.contact then
-    route.contact.blocked = not event.try_again_later and not path
+    route.contact.retry = event.try_again_later
+    route.contact.blocked = not path
     route.contact.ready = true
     return
   end
@@ -325,7 +326,11 @@ function routes.contact(job, target)
     local result = r.contact
     if result.target == target and not result.ready and game.tick < r.probe_until then return end
     routes.cancel_check(r)
-    if result.target == target then return not result.blocked end
+    if result.target == target and result.ready and not result.retry then
+      r.contact_tries = nil
+      return not result.blocked
+    end
+    if result.target ~= target then r.contact_tries = nil end
   end
   local best, reach, goal = nil, 0, target.position
   local bounds = target.bounding_box
@@ -337,7 +342,10 @@ function routes.contact(job, target)
     if d <= radius ^ 2 then return true end
     if radius > reach and d <= 64 ^ 2 then best, reach = unit, radius end
   end
-  if not best or r.probe or not probe(job, best, goal, reach) then return true end
+  if not best then return true end
+  if (r.contact_tries or 0) >= 3 then return false end
+  if r.probe or not probe(job, best, goal, reach) then return end
+  r.contact_tries = (r.contact_tries or 0) + 1
   r.contact = {target = target}
 end
 
