@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/images/bug-api-banner.png" width="100%" alt="Bug API">
+  <img src="docs/images/bug-api-header.png" width="100%" alt="Bug API">
 </h1>
 
 <p align="center">
