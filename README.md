@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="bug-api/info.json"><strong>Bug API 3.0.0</strong></a> ·
+  <a href="bug-api/info.json"><strong>Bug API 3.0.1</strong></a> ·
   Interface <strong>v1</strong> · Factorio <strong>2.1.25+</strong> (2.1 series) ·
   <a href="LICENSE">MIT</a>
 </p>
@@ -28,7 +28,7 @@ Only base Factorio is required. Space Age is optional. The library adds no butto
 leaves gameplay unchanged until another mod calls it. For player controls, see [Bug Manager](https://github.com/Killerdash445/Bug-Manager).
 
 > [!IMPORTANT]
-> **Bug API 3.0.0 still uses interface version 1.** Call `remote.call("bug-api", method, ...)` at runtime.
+> **Bug API 3.0.1 still uses interface version 1.** Call `remote.call("bug-api", method, ...)` at runtime.
 > Check `result.ok` before reading the payload. An accepted order can still fail before departure.
 > Keep its operation ID and [check the final state](#operation-lifecycle).
 
@@ -1188,7 +1188,7 @@ and reconnecting. Test your own prototypes, collision rules and player permissio
 **Design only.** The proposed Space Age integration would pack eligible creatures into a shipment
 with a unique ID, preserve their type, force and health across rocket and cargo pod travel, then
 release them once at a suitable destination. The calling mod would control eligibility, capacity
-and delivery. Bug API 3.0.0 has no transport calls.
+and delivery. Bug API 3.0.1 has no transport calls.
 
 ## Reuse and credit
 
